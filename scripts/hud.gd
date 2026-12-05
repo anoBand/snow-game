@@ -1,0 +1,325 @@
+class_name Hud
+extends CanvasLayer
+## 화면 UI: 코인, 들고 있는 양, 구역 진행, 무전, 안내, 메뉴(상점).
+
+signal resume_requested
+signal reset_requested
+
+var player: Player
+var menu_visible := false
+
+var _coins: Label
+var _carry_label: Label
+var _carry_bar: ProgressBar
+var _tool_label: Label
+var _zone_label: Label
+var _progress_bar: ProgressBar
+var _progress_label: Label
+var _storm_label: Label
+var _hint: Label
+var _radio_panel: PanelContainer
+var _radio_label: Label
+var _radio_tween: Tween
+var _banner: VBoxContainer
+var _banner_title: Label
+var _banner_sub: Label
+var _menu: ColorRect
+var _menu_title_hint: Label
+var _resume_btn: Button
+var _shop_box: VBoxContainer
+var _menu_coins: Label
+var _reset_btn: Button
+var _reset_armed := false
+var _ratio := 0.0
+var _goal := 0.9
+
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	_goal = float(Game.balance.zone.clear_ratio)
+	var root := Control.new()
+	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(root)
+
+	# 왼쪽 위: 코인 · 들고 있는 양
+	var tl := _panel(root)
+	tl.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT, Control.PRESET_MODE_MINSIZE, 16)
+	var v1 := VBoxContainer.new()
+	tl.add_child(v1)
+	_coins = _label(v1, "코인 0", 30)
+	_tool_label = _label(v1, "", 16, Color("c9d3dd"))
+	_carry_label = _label(v1, "", 16)
+	_carry_bar = _bar(v1, Color("e9eef4"))
+
+	# 오른쪽 위: 구역 진행
+	var tr := _panel(root)
+	tr.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 16)
+	tr.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	var v2 := VBoxContainer.new()
+	tr.add_child(v2)
+	_zone_label = _label(v2, "구역: " + str(Game.balance.zone.name), 20)
+	_progress_label = _label(v2, "", 16)
+	_progress_bar = _bar(v2, Color("e8762c"))
+	_storm_label = _label(v2, "[ 폭설 경보 ]", 18, Color("ff8a6a"))
+	_storm_label.visible = false
+
+	# 가운데 조준점
+	var cross := ColorRect.new()
+	cross.color = Color(1, 1, 1, 0.85)
+	cross.set_anchors_preset(Control.PRESET_CENTER)
+	cross.offset_left = -2
+	cross.offset_top = -2
+	cross.offset_right = 2
+	cross.offset_bottom = 2
+	cross.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(cross)
+
+	# 아래 가운데: 안내
+	_hint = Label.new()
+	_hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 110)
+	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_hint.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_hint.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_hint.add_theme_font_size_override("font_size", 20)
+	_hint.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+	_hint.add_theme_constant_override("outline_size", 6)
+	_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_hint)
+
+	# 왼쪽 아래: 무전
+	_radio_panel = _panel(root)
+	_radio_panel.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_LEFT, Control.PRESET_MODE_MINSIZE, 16)
+	_radio_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_radio_label = Label.new()
+	_radio_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_radio_label.custom_minimum_size = Vector2(420, 0)
+	_radio_label.add_theme_font_size_override("font_size", 18)
+	_radio_panel.add_child(_radio_label)
+	_radio_panel.modulate.a = 0.0
+
+	# 가운데 배너(구역 개통)
+	_banner = VBoxContainer.new()
+	_banner.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_banner.offset_top -= 120
+	_banner.offset_bottom -= 120
+	_banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_banner.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_banner)
+	_banner_title = _label(_banner, "", 56, Color("ffd36b"))
+	_banner_sub = _label(_banner, "", 22)
+	for l in [_banner_title, _banner_sub]:
+		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+		l.add_theme_constant_override("outline_size", 10)
+	_banner.modulate.a = 0.0
+
+	_build_menu(root)
+
+	Game.coins_changed.connect(_on_coins)
+	Game.carried_changed.connect(_on_carried)
+	Game.upgrades_changed.connect(_refresh_shop)
+	Game.radio.connect(show_radio)
+	Game.storm_changed.connect(func(on: bool) -> void: _storm_label.visible = on)
+	Game.progress_changed.connect(_on_progress)
+	Game.zone_cleared.connect(_on_cleared)
+	_on_coins(int(Game.coins))
+	_on_carried(Game.carried_l, Game.capacity_l())
+
+
+func _panel(parent: Control) -> PanelContainer:
+	var p := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.07, 0.09, 0.11, 0.72)
+	sb.set_corner_radius_all(6)
+	sb.set_content_margin_all(12)
+	p.add_theme_stylebox_override("panel", sb)
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(p)
+	return p
+
+
+func _label(parent: Control, text: String, size: int, color: Color = Color.WHITE) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", color)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(l)
+	return l
+
+
+func _bar(parent: Control, color: Color) -> ProgressBar:
+	var b := ProgressBar.new()
+	b.custom_minimum_size = Vector2(240, 12)
+	b.show_percentage = false
+	b.max_value = 1.0
+	b.step = 0.0
+	var bg := StyleBoxFlat.new()
+	bg.bg_color = Color(1, 1, 1, 0.12)
+	bg.set_corner_radius_all(3)
+	var fg := StyleBoxFlat.new()
+	fg.bg_color = color
+	fg.set_corner_radius_all(3)
+	b.add_theme_stylebox_override("background", bg)
+	b.add_theme_stylebox_override("fill", fg)
+	b.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(b)
+	return b
+
+
+func _build_menu(root: Control) -> void:
+	_menu = ColorRect.new()
+	_menu.color = Color(0.03, 0.05, 0.08, 0.6)
+	_menu.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_menu.mouse_filter = Control.MOUSE_FILTER_STOP
+	root.add_child(_menu)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_menu.add_child(center)
+	var panel := PanelContainer.new()
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.09, 0.11, 0.14, 0.95)
+	sb.set_corner_radius_all(10)
+	sb.set_content_margin_all(24)
+	panel.add_theme_stylebox_override("panel", sb)
+	panel.custom_minimum_size = Vector2(560, 0)
+	center.add_child(panel)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 10)
+	panel.add_child(v)
+	var title := _label(v, "눈 치우는 게임", 40, Color("eef2f7"))
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_menu_title_hint = _label(v, "", 16, Color("9fb0c0"))
+	_menu_title_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_resume_btn = Button.new()
+	_resume_btn.text = "시작"
+	_resume_btn.add_theme_font_size_override("font_size", 22)
+	_resume_btn.custom_minimum_size = Vector2(0, 48)
+	_resume_btn.pressed.connect(func() -> void: resume_requested.emit())
+	v.add_child(_resume_btn)
+	v.add_child(HSeparator.new())
+	var shop_head := HBoxContainer.new()
+	v.add_child(shop_head)
+	var st := _label(shop_head, "보급(상점)", 22)
+	st.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_menu_coins = _label(shop_head, "", 20, Color("ffd36b"))
+	_shop_box = VBoxContainer.new()
+	_shop_box.add_theme_constant_override("separation", 6)
+	v.add_child(_shop_box)
+	v.add_child(HSeparator.new())
+	var help := _label(v, "WASD 이동 · 마우스 시점 · 클릭: 눈 담기 / 적재 구역에서 버리기\nE 또는 우클릭: 버리기 · Tab: 보급(상점) · Esc: 일시정지", 15, Color("9fb0c0"))
+	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_reset_btn = Button.new()
+	_reset_btn.text = "처음부터 다시"
+	_reset_btn.flat = true
+	_reset_btn.add_theme_font_size_override("font_size", 14)
+	_reset_btn.pressed.connect(_on_reset)
+	v.add_child(_reset_btn)
+	_menu.visible = false
+
+
+func show_menu(first: bool) -> void:
+	menu_visible = true
+	_menu.visible = true
+	_reset_armed = false
+	_reset_btn.text = "처음부터 다시"
+	_resume_btn.text = "시작" if first else "계속"
+	_menu_title_hint.text = "군대 제설 증분 게임 · 프로토타입" if first else "일시정지"
+	_refresh_shop()
+
+
+func hide_menu() -> void:
+	menu_visible = false
+	_menu.visible = false
+
+
+func _on_reset() -> void:
+	if not _reset_armed:
+		_reset_armed = true
+		_reset_btn.text = "정말 처음부터? 한 번 더 누르면 저장이 지워진다"
+		return
+	reset_requested.emit()
+
+
+func _refresh_shop() -> void:
+	if _shop_box == null:
+		return
+	_menu_coins.text = "코인 %d" % int(Game.coins)
+	for c in _shop_box.get_children():
+		c.queue_free()
+	for u in Game.visible_upgrades():
+		var id: String = u.id
+		var row := HBoxContainer.new()
+		_shop_box.add_child(row)
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(info)
+		var lv := Game.level(id)
+		var max_lv: int = (u.prices as Array).size()
+		var name_text: String = u.name
+		if max_lv > 1:
+			name_text += "  Lv.%d/%d" % [lv, max_lv]
+		_label(info, name_text, 18)
+		_label(info, str(u.desc), 14, Color("9fb0c0"))
+		var b := Button.new()
+		b.custom_minimum_size = Vector2(130, 40)
+		var p := Game.price(id)
+		if p < 0:
+			b.text = "완료"
+			b.disabled = true
+		else:
+			b.text = "%d 코인" % p
+			b.disabled = not Game.can_buy(id)
+		b.pressed.connect(func() -> void:
+			if Game.buy(id):
+				var main := get_parent()
+				if main.has_method("on_bought"):
+					main.on_bought(id)
+				_refresh_shop())
+		row.add_child(b)
+
+
+func _process(_delta: float) -> void:
+	if player != null:
+		_hint.text = player.hint if not menu_visible else ""
+
+
+func _on_coins(c: int) -> void:
+	_coins.text = "코인 %d" % c
+	if menu_visible:
+		_refresh_shop()
+
+
+func _on_carried(c: float, capacity: float) -> void:
+	_carry_label.text = "들고 있는 눈 %d / %d L" % [int(round(c)), int(round(capacity))]
+	_carry_bar.value = c / capacity if capacity > 0.0 else 0.0
+	_tool_label.text = "도구: " + str(Game.balance.tools[Game.tool_id()].name)
+
+
+func _on_progress(ratio: float) -> void:
+	_ratio = ratio
+	_progress_bar.value = clampf(ratio / _goal, 0.0, 1.0)
+	_progress_label.text = "치운 정도 %d%%  (목표 %d%%)" % [int(ratio * 100.0), int(_goal * 100.0)]
+	if Game.cleared:
+		_progress_label.text += "  · 개통 완료"
+
+
+func show_radio(text: String) -> void:
+	_radio_label.text = text
+	if _radio_tween:
+		_radio_tween.kill()
+	_radio_tween = create_tween()
+	_radio_tween.tween_property(_radio_panel, "modulate:a", 1.0, 0.2)
+	_radio_tween.tween_interval(6.0)
+	_radio_tween.tween_property(_radio_panel, "modulate:a", 0.0, 0.8)
+
+
+func _on_cleared(bonus: int) -> void:
+	_banner_title.text = "도로 개통!"
+	_banner_sub.text = "+%d 코인 · 진급: 일병\n(프로토타입은 여기까지. 계속 치워도 된다)" % bonus
+	var t := create_tween()
+	t.tween_property(_banner, "modulate:a", 1.0, 0.3)
+	t.tween_interval(5.0)
+	t.tween_property(_banner, "modulate:a", 0.0, 1.0)

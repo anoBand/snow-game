@@ -1,4 +1,22 @@
 # 눈 치우는 게임
 
-군대 제설을 소재로 한 1인칭 로우폴리 3D 증분 게임 (Godot).
+군대 제설을 소재로 한 1인칭 로우폴리 3D 증분 게임 (Godot 4.7, GDScript, Compatibility 렌더러).
 기획은 [`docs/design.md`](docs/design.md).
+
+## 개발
+
+| 할 일 | 명령 |
+|---|---|
+| 단위 테스트 | `tools/test.sh` |
+| 웹 빌드 (`build/web/`) | `tools/build-web.sh` (글꼴에 없는 글자가 있으면 멈춤) |
+| 브라우저 확인 | `tests/e2e/run.mjs` (헤드리스 Chromium, 스크린샷) |
+
+- Godot 경로는 `GODOT` 환경 변수로 바꿀 수 있다(기본 `~/tools/godot/4.7.2/...`).
+- 장면·지형·모델은 코드로 만든다(`scripts/world_builder.gd`, `scripts/snow_field.gd`). 에디터 없이도 고칠 수 있게.
+- 수치는 `data/balance.json`에 모았다. 고친 뒤 다시 빌드하면 반영된다.
+- 글꼴: Noto Sans KR(OFL, `assets/fonts/OFL.txt`)을 KS X 1001 한글 2,350자 + ASCII로 줄인 것. 새 글자가 필요하면 `chars.txt`를 늘려 다시 만든다.
+- 개발용 주소 옵션: `?autostart`(메뉴 건너뛰기), `?demo`(자동으로 담기·버리기).
+
+## 조작
+
+WASD 이동 · 마우스 시점 · 클릭: 눈 담기 / 적재 구역(주황 말뚝 너머)에서 버리기 · E 또는 우클릭: 버리기 · Tab: 보급(상점) · Esc: 일시정지

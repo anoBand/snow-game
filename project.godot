@@ -1,0 +1,36 @@
+; Engine configuration file.
+; Godot 4.7 / GDScript only / Compatibility renderer (web export).
+
+config_version=5
+
+[application]
+
+config/name="눈 치우는 게임"
+config/description="군대 제설을 소재로 한 1인칭 로우폴리 증분 게임 (프로토타입)"
+run/main_scene="res://scenes/main.tscn"
+config/features=PackedStringArray("4.7", "GL Compatibility")
+
+[autoload]
+
+Game="*res://scripts/game_state.gd"
+
+[display]
+
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/aspect="expand"
+
+[gui]
+
+theme/custom_font="res://assets/fonts/ui_font.tres"
+theme/default_font_size=18
+
+[physics]
+
+common/physics_ticks_per_second=60
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+textures/vram_compression/import_etc2_astc=true
