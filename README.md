@@ -3,6 +3,13 @@
 군대 제설을 소재로 한 1인칭 로우폴리 3D 증분 게임 (Godot 4.7, GDScript, Compatibility 렌더러).
 기획은 [`docs/design.md`](docs/design.md).
 
+## 해 보기 (Godot 웹 에디터)
+
+1. GitHub에서 브랜치를 고르고 **Code → Download ZIP**.
+2. https://editor.godotengine.org 에서 에디터 실행(버전 4.7.x) → 프로젝트 매니저 **가져오기(Import)** → 받은 ZIP 선택.
+3. 프로젝트가 열리면(처음에는 가져오기에 잠깐 걸림) 오른쪽 위 **실행(F5)**.
+   새 커밋을 해 보려면 ZIP을 다시 받아 가져온다.
+
 ## 개발
 
 | 할 일 | 명령 |
