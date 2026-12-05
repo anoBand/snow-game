@@ -1,0 +1,88 @@
+{
+  "_note": "프로토타입 수치. 단위: 길이 m, 부피 L(리터), 시간 초. 바꾼 뒤 다시 빌드하면 바로 반영된다.",
+  "coin_per_liter": 0.2,
+  "zone": {
+    "name": "생활관 앞",
+    "_layout": "도로는 x_min~x_max, z_min~z_max. 적재 구역은 도로 양 끝(건물 양옆)에 dump_width만큼. 적재 구역에는 들어갈 수 없고 도로에서 클릭해서 버린다.",
+    "x_min": -10.0,
+    "x_max": 10.0,
+    "z_min": -2.5,
+    "z_max": 2.5,
+    "dump_width": 3.0,
+    "cell": 0.25,
+    "initial_depth": 0.10,
+    "depth_noise": 0.025,
+    "max_depth": 0.40,
+    "clear_depth": 0.02,
+    "_clear_ratio": "화면에는 목표 100%로 보이고, 실제로는 이 비율을 넘으면 100%로 친다(남은 자투리 때문에 끝나지 않는 일 방지).",
+    "clear_ratio": 0.97,
+    "clear_bonus": 500,
+    "_shop_npc": "구역마다 건물 쪽에 서 있는 보급관. 보고 클릭하면 상점(보급)이 열린다.",
+    "shop_npc": {"name": "보급관", "x": 1.6, "z": -3.25}
+  },
+  "snowfall": {
+    "rate_m_per_min": 0.0005,
+    "storm_first_s": 150,
+    "storm_every_s": 200,
+    "storm_duration_s": 25,
+    "storm_multiplier": 8,
+    "_storm_penalty": "폭설 경보 동안: shiver_every_s마다 shiver_s초 동안 추위로 몸이 굳어 못 움직인다. drift_every_s마다 도로 아무 곳에 눈보라가 몰려 drift_depth만큼 다시 쌓인다(진행도 하락).",
+    "shiver_every_s": 6.0,
+    "shiver_s": 1.6,
+    "drift_every_s": 3.0,
+    "drift_radius": 1.1,
+    "drift_depth": 0.04
+  },
+  "pile": {
+    "max_height": 1.8,
+    "radius": 0.65
+  },
+  "player": {
+    "walk_speed": 4.0,
+    "reach": 3.2,
+    "dump_reach": 3.2,
+    "talk_reach": 3.0,
+    "carry_slow": 0.25,
+    "mouse_sensitivity": 0.0025
+  },
+  "tools": {
+    "hand": {
+      "name": "맨손",
+      "scoop_radius": 0.30,
+      "scoop_depth": 0.07,
+      "capacity_l": 30,
+      "cooldown": 0.22
+    },
+    "bucket": {
+      "name": "양동이",
+      "scoop_radius": 0.40,
+      "scoop_depth": 0.09,
+      "capacity_l": 160,
+      "cooldown": 0.30
+    }
+  },
+  "_upgrades": "kind: tool(도구 업그레이드, tool이 지금 도구와 같을 때만 보임) / perk(부가 능력, 도구와 상관없음). stat에 mul(곱하기 비율) 또는 add(더하기)를 단계마다 적용.",
+  "upgrades": [
+    {"id": "gloves", "kind": "tool", "name": "방한 장갑", "desc": "맨손으로 한 번에 담는 양 +30%", "tool": "hand", "stat": "scoop_depth", "mul": 0.3, "prices": [20, 50, 100]},
+    {"id": "arms", "kind": "tool", "name": "끌어안기", "desc": "맨손으로 들 수 있는 양 +15L", "tool": "hand", "stat": "capacity_l", "add": 15, "prices": [30, 80]},
+    {"id": "bucket", "kind": "tool", "name": "양동이 불출", "desc": "도구: 양동이. 많이 담아 옮긴다", "tool": "hand", "prices": [200]},
+    {"id": "bucket_size", "kind": "tool", "name": "큰 양동이", "desc": "양동이 용량 +60L", "tool": "bucket", "stat": "capacity_l", "add": 60, "prices": [150, 300, 500]},
+    {"id": "bucket_scoop", "kind": "tool", "name": "퍼담기 요령", "desc": "양동이로 한 번에 담는 양 +25%", "tool": "bucket", "stat": "scoop_depth", "mul": 0.25, "prices": [120, 280]},
+    {"id": "hold", "kind": "perk", "name": "꾹 눌러 계속 담기", "desc": "마우스를 누르고 있으면 계속 담고, 계속 버린다", "tool": "", "stat": "hold", "add": 1, "prices": [60]},
+    {"id": "boots", "kind": "perk", "name": "전투화 끈 조이기", "desc": "이동 속도 +10%", "tool": "", "stat": "walk_speed", "mul": 0.1, "prices": [40, 120, 250]},
+    {"id": "throw", "kind": "perk", "name": "멀리 던지기", "desc": "버릴 수 있는 거리 +1m", "tool": "", "stat": "dump_reach", "add": 1.0, "prices": [50, 150]},
+    {"id": "thermal", "kind": "perk", "name": "방한 내복", "desc": "폭설 때 추위로 굳는 시간 -35%", "tool": "", "stat": "cold_resist", "add": 0.35, "prices": [80, 200]}
+  ],
+  "radio": {
+    "start": "행보관: 생활관 앞 도로, 점호 전까지 싹 치운다. 장비? 손 있잖아. 눈은 건물 양옆에 버려라.",
+    "shop_hint": "보급관: 코인 좀 모았나? 생활관 앞으로 와라. 장비 내준다.",
+    "first_dump": "행보관: 그래, 양옆으로 버려. 길 위에 다시 버리면 다시 치운다.",
+    "full": "들 수 있는 만큼 찼다. 도로 양 끝, 말뚝 너머를 보고 클릭해서 버리자.",
+    "bucket": "보급관: 양동이 1개 불출. 잃어버리면 네 돈이다.",
+    "half": "행보관: 반 왔다. 눈은 안 멈춘다.",
+    "storm": "당직사관: 폭설 경보다! 치운 데가 다시 덮인다. 몸 조심해라.",
+    "shiver": "너무 추워서 몸이 굳었다... (방한 내복이 있으면 덜 굳는다)",
+    "storm_end": "당직사관: 폭설 경보 해제.",
+    "cleared": "행보관: 도로 개통. 수고했다... 연병장도 있는 거 알지?"
+  }
+}
