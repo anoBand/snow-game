@@ -1,8 +1,10 @@
 class_name Player
 extends CharacterBody3D
 ## 1인칭 플레이어: 이동, 시점, 클릭으로 담기 / 적재 구역(도로 양 끝 너머)을 보고 클릭하면 버리기.
+## 보급관(NPC)을 보고 클릭하면 상점.
 
 signal menu_requested
+signal shop_requested
 
 var grid: SnowGrid
 var field: SnowField
@@ -15,6 +17,7 @@ var hint := ""
 var yaw := 0.0
 var pitch := 0.0
 var shiver_left := 0.0 ## 추위로 몸이 굳어 못 움직이는 남은 시간
+var npcs: Array = [] ## [{node, base, name}] (main이 넣어 줌)
 
 var _marker: MeshInstance3D
 var _marker_mat: StandardMaterial3D
@@ -99,7 +102,7 @@ func _apply_look() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseMotion:
 		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-			var sens: float = Game.balance.player.mouse_sensitivity
+			var sens: float = float(Game.balance.player.mouse_sensitivity) * float(Game.settings.sensitivity)
 			yaw -= event.relative.x * sens
 			pitch = clampf(pitch - event.relative.y * sens, -1.45, 1.45)
 			_apply_look()
@@ -151,8 +154,9 @@ func _process(delta: float) -> void:
 	# 추위로 굳었을 때: 덜덜 떨림
 	if shiver_left > 0.0:
 		shiver_left = maxf(0.0, shiver_left - delta)
-		camera.h_offset = randf_range(-0.012, 0.012)
-		camera.v_offset = randf_range(-0.008, 0.008)
+		var k := 1.0 if Game.settings.shake else 0.0
+		camera.h_offset = randf_range(-0.012, 0.012) * k
+		camera.v_offset = randf_range(-0.008, 0.008) * k
 	else:
 		camera.h_offset = 0.0
 		camera.v_offset = 0.0
@@ -163,6 +167,14 @@ func _process(delta: float) -> void:
 		var dist := (aim.pos as Vector3).distance_to(camera.global_position)
 		var limit: float = float(st.dump_reach) if aim.get("dump", false) else float(Game.balance.player.reach)
 		aim["far"] = dist > limit
+	# 보급관을 보고 있으면(눈보다 가까우면) 상호작용이 우선
+	var origin := camera.global_position
+	var fwd := -camera.global_basis.z
+	for n in npcs:
+		var t := Interact.ray_hits_npc(origin, fwd, n.base, 0.4, 1.9, float(Game.balance.player.talk_reach))
+		if t >= 0.0 and (not aim.get("hit", false) or t < (aim.pos as Vector3).distance_to(origin)):
+			aim = {"npc": n}
+			break
 	_update_marker(st)
 	# 부가 능력: 누르고 있으면 계속
 	if float(st.hold) >= 1.0 and _cool <= 0.0 and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED \
@@ -175,6 +187,10 @@ func shiver(duration: float) -> void:
 
 
 func _update_marker(st: Dictionary) -> void:
+	if aim.has("npc"):
+		_marker.visible = false
+		hint = "클릭: %s (보급)" % aim.npc.name
+		return
 	var on: bool = aim.get("hit", false) and aim.get("zone", false)
 	_marker.visible = on
 	if not on:
@@ -203,6 +219,10 @@ func _update_marker(st: Dictionary) -> void:
 ## 클릭 한 번(또는 누르고 있을 때 반복): 도로를 보면 담기, 적재 구역을 보면 버리기.
 func primary(held: bool) -> void:
 	if _cool > 0.0:
+		return
+	if aim.has("npc"):
+		if not held:
+			shop_requested.emit()
 		return
 	var st := Game.tool_stats()
 	_cool = float(st.cooldown)

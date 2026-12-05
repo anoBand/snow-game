@@ -22,6 +22,7 @@ func _add(sound_name: String, stream: AudioStreamWAV, voices: int) -> void:
 	for _i in range(voices):
 		var p := AudioStreamPlayer.new()
 		p.stream = stream
+		p.bus = "SFX"
 		add_child(p)
 		list.append(p)
 	_players[sound_name] = list

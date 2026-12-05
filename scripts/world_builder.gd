@@ -20,6 +20,12 @@ const C_TRUNK := Color("5a4334")
 const C_MOUNTAIN := Color("8f9cab")
 const C_BARRIER_A := Color("e8762c")
 const C_BARRIER_B := Color("f2f2f2")
+const C_UNIFORM := Color("5d6b4a")
+const C_UNIFORM_DARK := Color("434d36")
+const C_SKIN := Color("deb592")
+const C_BOOT := Color("2a2a2a")
+const C_CRATE := Color("6e6a45")
+const C_CRATE_EDGE := Color("55522f")
 
 static var _mats: Dictionary = {}
 
@@ -100,9 +106,36 @@ static func tree(parent: Node, pos: Vector3, s: float) -> void:
 	cylinder(parent, 0.0, 0.42 * s, 0.6 * s, pos + Vector3(0, 2.8 * s, 0), C_SNOW, 6)
 
 
+## 보급관 NPC(단색 로우폴리 병사). 앞(-z)이 얼굴 쪽. 반환한 노드를 돌려서 플레이어를 보게 한다.
+static func npc(parent: Node3D, pos: Vector3) -> Node3D:
+	var n := Node3D.new()
+	n.position = pos
+	parent.add_child(n)
+	for side in [-1.0, 1.0]:
+		box(n, Vector3(0.17, 0.78, 0.19), Vector3(0.1 * side, 0.45, 0), C_UNIFORM_DARK)
+		box(n, Vector3(0.19, 0.12, 0.27), Vector3(0.1 * side, 0.06, -0.03), C_BOOT)
+		box(n, Vector3(0.13, 0.58, 0.15), Vector3(0.31 * side, 1.1, 0), C_UNIFORM)
+		box(n, Vector3(0.11, 0.1, 0.11), Vector3(0.31 * side, 0.76, 0), C_SKIN)
+	box(n, Vector3(0.48, 0.62, 0.27), Vector3(0, 1.12, 0), C_UNIFORM)
+	box(n, Vector3(0.5, 0.06, 0.29), Vector3(0, 0.84, 0), C_BOOT)
+	box(n, Vector3(0.26, 0.28, 0.26), Vector3(0, 1.58, 0), C_SKIN)
+	box(n, Vector3(0.05, 0.04, 0.02), Vector3(-0.06, 1.6, -0.13), C_BOOT)
+	box(n, Vector3(0.05, 0.04, 0.02), Vector3(0.06, 1.6, -0.13), C_BOOT)
+	box(n, Vector3(0.29, 0.13, 0.29), Vector3(0, 1.77, 0), C_UNIFORM_DARK)
+	box(n, Vector3(0.27, 0.03, 0.12), Vector3(0, 1.72, -0.19), C_UNIFORM_DARK)
+	wall(parent, Vector3(0.6, 1.9, 0.5), pos + Vector3(0, 0.95, 0))
+	# 옆에 쌓인 보급 상자
+	for c in [Vector3(0.75, 0.22, -0.1), Vector3(1.25, 0.22, -0.15), Vector3(0.95, 0.62, -0.12)]:
+		box(parent, Vector3(0.48, 0.42, 0.42), pos + c, C_CRATE)
+		box(parent, Vector3(0.5, 0.05, 0.44), pos + c + Vector3(0, 0.12, 0), C_CRATE_EDGE)
+	wall(parent, Vector3(1.1, 1.0, 0.5), pos + Vector3(1.0, 0.5, -0.12))
+	return n
+
+
 ## 생활관 앞 구역 하나.
 ## 도로(치우는 곳) 양 끝 = 건물 양옆이 적재 구역. 경계에는 주황 말뚝 + 보이지 않는 벽(들어갈 수 없음).
-static func build(root: Node3D, zone: Dictionary) -> void:
+## 반환: {"npcs": [{node, base, name}]}
+static func build(root: Node3D, zone: Dictionary) -> Dictionary:
 	var x0: float = zone.x_min
 	var x1: float = zone.x_max
 	var z0: float = zone.z_min
@@ -208,3 +241,13 @@ static func build(root: Node3D, zone: Dictionary) -> void:
 		var mr := rng.randf_range(30.0, 45.0)
 		cylinder(root, 0.0, mr, mh, Vector3(mx, mh * 0.5 - 2.0, mz), C_MOUNTAIN, 5)
 		cylinder(root, 0.0, mr * 0.35, mh * 0.35, Vector3(mx, mh * 0.825 - 2.0, mz), C_SNOW, 5)
+
+	# 보급관(상점)
+	var npcs := []
+	if zone.has("shop_npc"):
+		var sn: Dictionary = zone.shop_npc
+		var base := Vector3(float(sn.x), 0.0, float(sn.z))
+		var node := npc(root, base)
+		node.rotation.y = PI
+		npcs.append({"node": node, "base": base, "name": str(sn.name)})
+	return {"npcs": npcs}

@@ -47,9 +47,14 @@ const initScript = `window.__seen='';const _l=console.log;console.log=function(.
 const origNewContext = browser.newContext.bind(browser);
 browser.newContext = async (o) => { const c = await origNewContext(o); await c.addInitScript(initScript); return c; };
 
+const only = process.argv[4];
+if (!only) {
 await run('', 'menu', 'Godot Engine v', 2500);
 await run('?demo', 'demo', 'DEMO_DONE', 1500);
 await run('?storm', 'storm', 'SHIVER', 400);
+}
+await run('?shop', 'shop', 'Godot Engine v', 3000);
+if (!only) await run('?talk', 'talk', 'TALK_READY', 600);
 await browser.close();
 server.close();
 process.exit(failed ? 1 : 0);

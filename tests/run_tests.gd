@@ -3,6 +3,7 @@ extends SceneTree
 
 const SnowGridScript := preload("res://scripts/snow_grid.gd")
 const GameScript := preload("res://scripts/game_state.gd")
+const InteractScript := preload("res://scripts/interact.gd")
 
 var _fails := 0
 var _count := 0
@@ -17,6 +18,7 @@ func _init() -> void:
 	test_snowfall(b)
 	test_raycast(b)
 	test_economy(b)
+	test_npc_aim()
 	test_pacing(b)
 	print("\n%d개 중 %d개 실패" % [_count, _fails])
 	quit(1 if _fails > 0 else 0)
@@ -154,6 +156,18 @@ func test_economy(b: Dictionary) -> void:
 	_check(gained == int(100.0 * float(b.coin_per_liter)), "100L 버리면 %d 코인" % gained)
 	_check(game.carried_l == 0.0, "버린 뒤 빈손")
 	game.free()
+
+
+func test_npc_aim() -> void:
+	print("보급관 조준")
+	var base := Vector3(1.6, 0, -3.25)
+	var eye := Vector3(1.6, 1.65, -1.0)
+	var t: float = InteractScript.ray_hits_npc(eye, Vector3(0, -0.05, -1).normalized(), base, 0.4, 1.9, 3.0)
+	_check(t > 1.5 and t < 2.5, "정면에서 보면 맞음 (거리 %.2f)" % t)
+	_check(InteractScript.ray_hits_npc(eye, Vector3(1, 0, -1).normalized(), base, 0.4, 1.9, 3.0) < 0.0, "옆을 보면 안 맞음")
+	_check(InteractScript.ray_hits_npc(eye, Vector3(0, 0, 1), base, 0.4, 1.9, 3.0) < 0.0, "뒤돌면 안 맞음")
+	_check(InteractScript.ray_hits_npc(Vector3(1.6, 1.65, 2.0), Vector3(0, 0, -1), base, 0.4, 1.9, 3.0) < 0.0, "멀면(3m 넘게) 안 맞음")
+	_check(InteractScript.ray_hits_npc(eye, Vector3(0, 0.6, -1).normalized(), base, 0.4, 1.9, 3.0) < 0.0, "머리 위를 보면 안 맞음")
 
 
 ## 대략적인 진행 속도 추정(손으로 몇 번 오가야 양동이를 사는지).

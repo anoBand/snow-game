@@ -1,18 +1,18 @@
 class_name Hud
 extends CanvasLayer
-## 화면 UI: 코인, 들고 있는 양, 구역 진행, 무전, 안내, 메뉴(상점).
+## 화면 UI: 코인, 들고 있는 양, 구역 진행, 무전, 안내,
+## 일시정지(설정) 창, 보급관 상점 창.
 
 signal resume_requested
 signal reset_requested
 
 var player: Player
-var menu_visible := false
+var menu_visible := false ## 일시정지 창이나 상점 창이 열려 있음
 
 var _coins: Label
 var _carry_label: Label
 var _carry_bar: ProgressBar
 var _tool_label: Label
-var _zone_label: Label
 var _progress_bar: ProgressBar
 var _progress_label: Label
 var _storm_label: Label
@@ -23,18 +23,28 @@ var _radio_tween: Tween
 var _banner: VBoxContainer
 var _banner_title: Label
 var _banner_sub: Label
-var _menu: ColorRect
-var _menu_title_hint: Label
-var _resume_btn: Button
-var _shop_box: VBoxContainer
-var _perk_box: VBoxContainer
 var _frost: ColorRect
 var _frost_tween: Tween
-var _menu_coins: Label
+
+# 일시정지(설정)
+var _pause: ColorRect
+var _pause_sub: Label
+var _resume_btn: Button
 var _reset_btn: Button
 var _reset_armed := false
-var _ratio := 0.0
-var _goal := 0.9
+
+# 상점
+var _shop: ColorRect
+var _shop_title: Label
+var _shop_coins: Label
+var _tool_box: VBoxContainer
+var _perk_box: VBoxContainer
+
+var _goal := 0.97
+
+const C_MUTED := Color("9fb0c0")
+const C_GOLD := Color("ffd36b")
+const C_HEAD := Color("ffd9a8")
 
 
 func _ready() -> void:
@@ -44,6 +54,12 @@ func _ready() -> void:
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
+
+	_frost = ColorRect.new()
+	_frost.color = Color(0.75, 0.88, 1.0, 0.0)
+	_frost.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_frost.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_frost)
 
 	# 왼쪽 위: 코인 · 들고 있는 양
 	var tl := _panel(root)
@@ -61,7 +77,7 @@ func _ready() -> void:
 	tr.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	var v2 := VBoxContainer.new()
 	tr.add_child(v2)
-	_zone_label = _label(v2, "구역: " + str(Game.balance.zone.name), 20)
+	_label(v2, "구역: " + str(Game.balance.zone.name), 20)
 	_progress_label = _label(v2, "", 16)
 	_progress_bar = _bar(v2, Color("e8762c"))
 	_storm_label = _label(v2, "[ 폭설 경보 ]", 18, Color("ff8a6a"))
@@ -110,7 +126,7 @@ func _ready() -> void:
 	_banner.grow_vertical = Control.GROW_DIRECTION_BOTH
 	_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_banner)
-	_banner_title = _label(_banner, "", 56, Color("ffd36b"))
+	_banner_title = _label(_banner, "", 56, C_GOLD)
 	_banner_sub = _label(_banner, "", 22)
 	for l in [_banner_title, _banner_sub]:
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -118,14 +134,8 @@ func _ready() -> void:
 		l.add_theme_constant_override("outline_size", 10)
 	_banner.modulate.a = 0.0
 
-	_frost = ColorRect.new()
-	_frost.color = Color(0.75, 0.88, 1.0, 0.0)
-	_frost.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_frost.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(_frost)
-	root.move_child(_frost, 0)
-
-	_build_menu(root)
+	_build_pause(root)
+	_build_shop(root)
 
 	Game.coins_changed.connect(_on_coins)
 	Game.carried_changed.connect(_on_carried)
@@ -137,6 +147,8 @@ func _ready() -> void:
 	_on_coins(int(Game.coins))
 	_on_carried(Game.carried_l, Game.capacity_l())
 
+
+# ---------- 공통 부품 ----------
 
 func _panel(parent: Control) -> PanelContainer:
 	var p := PanelContainer.new()
@@ -179,57 +191,134 @@ func _bar(parent: Control, color: Color) -> ProgressBar:
 	return b
 
 
-func _build_menu(root: Control) -> void:
-	_menu = ColorRect.new()
-	_menu.color = Color(0.03, 0.05, 0.08, 0.6)
-	_menu.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_menu.mouse_filter = Control.MOUSE_FILTER_STOP
-	root.add_child(_menu)
+## 화면을 덮는 어두운 배경 + 가운데 창. 반환: [배경, 창 안 VBox].
+func _overlay(root: Control, width: float) -> Array:
+	var bg := ColorRect.new()
+	bg.color = Color(0.03, 0.05, 0.08, 0.6)
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.mouse_filter = Control.MOUSE_FILTER_STOP
+	root.add_child(bg)
 	var center := CenterContainer.new()
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_menu.add_child(center)
+	bg.add_child(center)
 	var panel := PanelContainer.new()
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.09, 0.11, 0.14, 0.95)
 	sb.set_corner_radius_all(10)
 	sb.set_content_margin_all(24)
 	panel.add_theme_stylebox_override("panel", sb)
-	panel.custom_minimum_size = Vector2(880, 0)
+	panel.custom_minimum_size = Vector2(width, 0)
 	center.add_child(panel)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 10)
 	panel.add_child(v)
+	bg.visible = false
+	return [bg, v]
+
+
+# ---------- 일시정지(설정) ----------
+
+func _build_pause(root: Control) -> void:
+	var made := _overlay(root, 560)
+	_pause = made[0]
+	var v: VBoxContainer = made[1]
 	var title := _label(v, "눈 치우는 게임", 40, Color("eef2f7"))
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_menu_title_hint = _label(v, "", 16, Color("9fb0c0"))
-	_menu_title_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_pause_sub = _label(v, "", 16, C_MUTED)
+	_pause_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_resume_btn = Button.new()
-	_resume_btn.text = "시작"
 	_resume_btn.add_theme_font_size_override("font_size", 22)
 	_resume_btn.custom_minimum_size = Vector2(0, 48)
 	_resume_btn.pressed.connect(func() -> void: resume_requested.emit())
 	v.add_child(_resume_btn)
 	v.add_child(HSeparator.new())
-	var shop_head := HBoxContainer.new()
-	v.add_child(shop_head)
-	var st := _label(shop_head, "보급(상점)", 22)
-	st.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_menu_coins = _label(shop_head, "", 20, Color("ffd36b"))
-	var cols := HBoxContainer.new()
-	cols.add_theme_constant_override("separation", 28)
-	v.add_child(cols)
-	_shop_box = _shop_column(cols, "도구")
-	_perk_box = _shop_column(cols, "부가 능력")
+
+	_label(v, "설정", 20, C_HEAD)
+	var grid := GridContainer.new()
+	grid.columns = 3
+	grid.add_theme_constant_override("h_separation", 14)
+	grid.add_theme_constant_override("v_separation", 8)
+	v.add_child(grid)
+	_slider_row(grid, "전체 음량", "master", 0.0, 1.0, 0.05, func(x: float) -> String: return "%d%%" % int(round(x * 100.0)))
+	_slider_row(grid, "효과음", "sfx", 0.0, 1.0, 0.05, func(x: float) -> String: return "%d%%" % int(round(x * 100.0)))
+	_slider_row(grid, "마우스 감도", "sensitivity", 0.3, 2.0, 0.1, func(x: float) -> String: return "×%.1f" % x)
+	_label(grid, "화면 흔들림", 16)
+	var shake := CheckButton.new()
+	shake.button_pressed = bool(Game.settings.shake)
+	shake.toggled.connect(func(on: bool) -> void: Game.set_setting("shake", on))
+	grid.add_child(shake)
+	_label(grid, "", 16)
+
 	v.add_child(HSeparator.new())
-	var help := _label(v, "WASD 이동 · 마우스 시점 · 클릭: 눈 담기 / 도로 양 끝 너머(건물 양옆)를 보고 클릭: 버리기\nEsc: 일시정지 · 보급, 다시 Esc: 계속", 15, Color("9fb0c0"))
+	var help := _label(v, "WASD 이동 · 마우스 시점 · 클릭: 눈 담기\n도로 양 끝 너머(건물 양옆)를 보고 클릭: 버리기\n생활관 앞 보급관을 보고 클릭: 보급(상점)\nEsc: 일시정지, 다시 Esc: 계속", 15, C_MUTED)
 	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_reset_btn = Button.new()
-	_reset_btn.text = "처음부터 다시"
 	_reset_btn.flat = true
 	_reset_btn.add_theme_font_size_override("font_size", 14)
 	_reset_btn.pressed.connect(_on_reset)
 	v.add_child(_reset_btn)
-	_menu.visible = false
+
+
+func _slider_row(grid: GridContainer, title: String, key: String, lo: float, hi: float, step: float, fmt: Callable) -> void:
+	_label(grid, title, 16)
+	var s := HSlider.new()
+	s.min_value = lo
+	s.max_value = hi
+	s.step = step
+	s.value = float(Game.settings[key])
+	s.custom_minimum_size = Vector2(260, 24)
+	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	grid.add_child(s)
+	var val := _label(grid, fmt.call(s.value), 16, C_MUTED)
+	val.custom_minimum_size = Vector2(56, 0)
+	s.value_changed.connect(func(x: float) -> void:
+		val.text = fmt.call(x)
+		Game.set_setting(key, x))
+
+
+func show_menu(first: bool) -> void:
+	_shop.visible = false
+	menu_visible = true
+	_pause.visible = true
+	_reset_armed = false
+	_reset_btn.text = "처음부터 다시"
+	_resume_btn.text = "시작" if first else "계속"
+	_pause_sub.text = "군대 제설 증분 게임 · 프로토타입" if first else "일시정지"
+
+
+func _on_reset() -> void:
+	if not _reset_armed:
+		_reset_armed = true
+		_reset_btn.text = "정말 처음부터? 한 번 더 누르면 저장이 지워진다 (설정은 남음)"
+		return
+	reset_requested.emit()
+
+
+# ---------- 상점(보급관) ----------
+
+func _build_shop(root: Control) -> void:
+	var made := _overlay(root, 880)
+	_shop = made[0]
+	var v: VBoxContainer = made[1]
+	var head := HBoxContainer.new()
+	v.add_child(head)
+	_shop_title = _label(head, "보급관", 28)
+	_shop_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_shop_coins = _label(head, "", 22, C_GOLD)
+	_label(v, "\"필요한 거 있나? 코인만 가져와라.\"", 16, C_MUTED)
+	v.add_child(HSeparator.new())
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 28)
+	v.add_child(cols)
+	_tool_box = _shop_column(cols, "도구")
+	_perk_box = _shop_column(cols, "부가 능력")
+	v.add_child(HSeparator.new())
+	var close := Button.new()
+	close.text = "닫기 (Esc)"
+	close.add_theme_font_size_override("font_size", 20)
+	close.custom_minimum_size = Vector2(0, 44)
+	close.pressed.connect(func() -> void: resume_requested.emit())
+	v.add_child(close)
 
 
 func _shop_column(parent: Control, title: String) -> VBoxContainer:
@@ -237,47 +326,38 @@ func _shop_column(parent: Control, title: String) -> VBoxContainer:
 	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	col.add_theme_constant_override("separation", 6)
 	parent.add_child(col)
-	_label(col, title, 16, Color("ffd9a8"))
+	_label(col, title, 16, C_HEAD)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 6)
 	col.add_child(box)
 	return box
 
 
-func show_menu(first: bool) -> void:
+func show_shop(npc_name: String) -> void:
+	_pause.visible = false
 	menu_visible = true
-	_menu.visible = true
-	_reset_armed = false
-	_reset_btn.text = "처음부터 다시"
-	_resume_btn.text = "시작" if first else "계속"
-	_menu_title_hint.text = "군대 제설 증분 게임 · 프로토타입" if first else "일시정지"
+	_shop.visible = true
+	_shop_title.text = npc_name
 	_refresh_shop()
 
 
 func hide_menu() -> void:
 	menu_visible = false
-	_menu.visible = false
-
-
-func _on_reset() -> void:
-	if not _reset_armed:
-		_reset_armed = true
-		_reset_btn.text = "정말 처음부터? 한 번 더 누르면 저장이 지워진다"
-		return
-	reset_requested.emit()
+	_pause.visible = false
+	_shop.visible = false
 
 
 func _refresh_shop() -> void:
-	if _shop_box == null:
+	if _tool_box == null:
 		return
-	_menu_coins.text = "코인 %d" % int(Game.coins)
-	for box in [_shop_box, _perk_box]:
+	_shop_coins.text = "코인 %d" % int(Game.coins)
+	for box in [_tool_box, _perk_box]:
 		for c in box.get_children():
 			c.queue_free()
 	for u in Game.visible_upgrades():
 		var id: String = u.id
 		var row := HBoxContainer.new()
-		(_perk_box if u.get("kind", "tool") == "perk" else _shop_box).add_child(row)
+		(_perk_box if u.get("kind", "tool") == "perk" else _tool_box).add_child(row)
 		var info := VBoxContainer.new()
 		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(info)
@@ -287,7 +367,7 @@ func _refresh_shop() -> void:
 		if max_lv > 1:
 			name_text += "  Lv.%d/%d" % [lv, max_lv]
 		_label(info, name_text, 18)
-		_label(info, str(u.desc), 14, Color("9fb0c0"))
+		_label(info, str(u.desc), 14, C_MUTED)
 		var b := Button.new()
 		b.custom_minimum_size = Vector2(110, 40)
 		var p := Game.price(id)
@@ -306,6 +386,8 @@ func _refresh_shop() -> void:
 		row.add_child(b)
 
 
+# ---------- 매 프레임 · 입력 ----------
+
 func _process(_delta: float) -> void:
 	if player == null:
 		return
@@ -319,7 +401,7 @@ func _process(_delta: float) -> void:
 		_hint.text = player.hint
 
 
-## 메뉴가 열려 있을 때 Esc → 계속.
+## 창이 열려 있을 때 Esc → 닫고 계속.
 func _unhandled_input(event: InputEvent) -> void:
 	if menu_visible and event is InputEventKey and event.pressed and not event.echo \
 			and event.physical_keycode == KEY_ESCAPE:
@@ -327,19 +409,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		resume_requested.emit()
 
 
-## 추위로 굳는 동안 화면이 하얗게 언다.
-func frost(duration: float) -> void:
-	if _frost_tween:
-		_frost_tween.kill()
-	_frost_tween = create_tween()
-	_frost_tween.tween_property(_frost, "color:a", 0.38, 0.15)
-	_frost_tween.tween_interval(maxf(0.0, duration - 0.5))
-	_frost_tween.tween_property(_frost, "color:a", 0.0, 0.35)
-
+# ---------- 게임 상태 표시 ----------
 
 func _on_coins(c: int) -> void:
 	_coins.text = "코인 %d" % c
-	if menu_visible:
+	if _shop != null and _shop.visible:
 		_refresh_shop()
 
 
@@ -350,7 +424,6 @@ func _on_carried(c: float, capacity: float) -> void:
 
 
 func _on_progress(ratio: float) -> void:
-	_ratio = ratio
 	var shown := clampf(ratio / _goal, 0.0, 1.0)
 	_progress_bar.value = shown
 	_progress_label.text = "치운 정도 %d%%  (목표 100%%)" % int(floor(shown * 100.0))
@@ -366,6 +439,16 @@ func show_radio(text: String) -> void:
 	_radio_tween.tween_property(_radio_panel, "modulate:a", 1.0, 0.2)
 	_radio_tween.tween_interval(6.0)
 	_radio_tween.tween_property(_radio_panel, "modulate:a", 0.0, 0.8)
+
+
+## 추위로 굳는 동안 화면이 하얗게 언다.
+func frost(duration: float) -> void:
+	if _frost_tween:
+		_frost_tween.kill()
+	_frost_tween = create_tween()
+	_frost_tween.tween_property(_frost, "color:a", 0.38, 0.15)
+	_frost_tween.tween_interval(maxf(0.0, duration - 0.5))
+	_frost_tween.tween_property(_frost, "color:a", 0.0, 0.35)
 
 
 func _on_cleared(bonus: int) -> void:

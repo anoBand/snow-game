@@ -11,6 +11,7 @@ signal zone_cleared(bonus: int)
 signal coins_popped(amount: int, world_pos: Vector3)
 
 const SAVE_PATH := "user://save.dat"
+const SETTINGS_PATH := "user://settings.cfg" ## 설정은 "처음부터 다시"에도 남는다
 const SAVE_VERSION := 2
 
 var balance: Dictionary = {}
@@ -24,9 +25,49 @@ var flags: Dictionary = {}
 var saved_depths := PackedFloat32Array()
 var saved_player := {}
 
+## 설정: master/sfx = 음량(0~1), sensitivity = 마우스 감도 배율, shake = 화면 흔들림
+var settings := {"master": 0.8, "sfx": 1.0, "sensitivity": 1.0, "shake": true}
+
 
 func _init() -> void:
 	balance = load_balance()
+
+
+func _ready() -> void:
+	if AudioServer.get_bus_index("SFX") == -1:
+		AudioServer.add_bus()
+		var idx := AudioServer.bus_count - 1
+		AudioServer.set_bus_name(idx, "SFX")
+		AudioServer.set_bus_send(idx, "Master")
+	load_settings()
+
+
+# ---------- 설정 ----------
+
+func load_settings() -> void:
+	var cf := ConfigFile.new()
+	if cf.load(SETTINGS_PATH) == OK:
+		for k in settings.keys():
+			settings[k] = cf.get_value("settings", k, settings[k])
+	apply_settings()
+
+
+func set_setting(key: String, value: Variant) -> void:
+	settings[key] = value
+	apply_settings()
+	var cf := ConfigFile.new()
+	for k in settings.keys():
+		cf.set_value("settings", k, settings[k])
+	cf.save(SETTINGS_PATH)
+
+
+func apply_settings() -> void:
+	AudioServer.set_bus_volume_db(0, linear_to_db(maxf(float(settings.master), 0.0001)))
+	AudioServer.set_bus_mute(0, float(settings.master) <= 0.001)
+	var sfx := AudioServer.get_bus_index("SFX")
+	if sfx >= 0:
+		AudioServer.set_bus_volume_db(sfx, linear_to_db(maxf(float(settings.sfx), 0.0001)))
+		AudioServer.set_bus_mute(sfx, float(settings.sfx) <= 0.001)
 
 
 static func load_balance() -> Dictionary:

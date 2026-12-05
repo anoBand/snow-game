@@ -19,6 +19,7 @@ var _drift_t := 0.0
 var _was_captured := false
 var _font: Font
 var _rng := RandomNumberGenerator.new()
+var _npcs: Array = []
 var _debug_log := false ## 개발용 주소 옵션을 쓸 때만 콘솔에 진행을 찍는다(브라우저 확인용)
 
 const SPAWN := {"x": -8.0, "y": 0.05, "z": -1.0, "yaw": -PI / 2.0, "pitch": -0.25}
@@ -31,7 +32,8 @@ func _ready() -> void:
 	_font = load(WorldBuilder.FONT_PATH)
 	_rng.randomize()
 	_build_environment()
-	WorldBuilder.build(self, b.zone)
+	var world := WorldBuilder.build(self, b.zone)
+	_npcs = world.npcs
 
 	grid = SnowGrid.new()
 	grid.setup(b.zone, b.pile)
@@ -50,9 +52,11 @@ func _ready() -> void:
 	player.grid = grid
 	player.field = field
 	player.sfx = sfx
+	player.npcs = _npcs
 	player.load_state(Game.saved_player if not Game.saved_player.is_empty() else SPAWN)
 	add_child(player)
 	player.menu_requested.connect(_open_menu.bind(false))
+	player.shop_requested.connect(_open_shop)
 
 	hud = Hud.new()
 	hud.player = player
@@ -66,6 +70,9 @@ func _ready() -> void:
 	_gust_fx = _make_gust()
 
 	Game.coins_popped.connect(_pop_coins)
+	Game.coins_changed.connect(func(c: int) -> void:
+		if c >= _cheapest_price():
+			Game.say_once("shop_hint", "shop_hint"))
 	Game.zone_cleared.connect(func(_bonus: int) -> void:
 		sfx.play("fanfare", 0.0)
 		_save())
@@ -74,15 +81,24 @@ func _ready() -> void:
 	Game.carried_changed.emit(Game.carried_l, Game.capacity_l())
 	_open_menu(true)
 
-	# 개발용: 주소 끝에 ?autostart(메뉴 건너뛰기), ?demo(자동으로 담기·버리기), ?storm(곧바로 폭설 경보)
+	# 개발용: 주소 끝에 ?autostart(메뉴 건너뛰기), ?demo(자동으로 담기·버리기), ?storm(곧바로 폭설 경보),
+	# ?shop(코인 260으로 상점 열기), ?talk(보급관 앞에 서기)
 	var q := _web_query()
 	_debug_log = q != ""
 	if q.contains("storm"):
 		_storm_t = 1.0
-	if q.contains("autostart") or q.contains("demo") or q.contains("storm"):
+	if q.contains("autostart") or q.contains("demo") or q.contains("storm") or q.contains("talk"):
 		_resume()
+	if q.contains("talk"):
+		player.load_state({"x": 1.6, "y": 0.05, "z": -1.0, "yaw": 0.0, "pitch": -0.05})
+		get_tree().create_timer(1.5).timeout.connect(func() -> void: print("TALK_READY " + player.hint))
 	if q.contains("demo"):
 		_run_demo()
+	if q.contains("shop"):
+		Game.coins = 260.0
+		Game.coins_changed.emit(int(Game.coins))
+		_resume()
+		_open_shop()
 
 
 func _web_query() -> String:
@@ -198,6 +214,8 @@ func _process(delta: float) -> void:
 
 	_update_storm(delta, sf)
 
+	_face_player()
+
 	var above := player.global_position + Vector3(0, 8.0, 0)
 	_snow_fx.global_position = above
 	_storm_fx.global_position = above
@@ -244,6 +262,36 @@ func _update_storm(delta: float, sf: Dictionary) -> void:
 			_storm_fx.emitting = true
 			Game.storm_changed.emit(true)
 			Game.say("storm")
+
+
+## 보급관은 가까이 온 플레이어 쪽으로 몸을 돌린다.
+func _face_player() -> void:
+	for n in _npcs:
+		var node: Node3D = n.node
+		var to := player.global_position - node.global_position
+		to.y = 0.0
+		if to.length() < 8.0 and to.length() > 0.3:
+			var want := atan2(-to.x, -to.z)
+			node.rotation.y = lerp_angle(node.rotation.y, want, 0.1)
+
+
+func _cheapest_price() -> int:
+	var best := 1 << 30
+	for u in Game.visible_upgrades():
+		var p := Game.price(u.id)
+		if p >= 0:
+			best = mini(best, p)
+	return best
+
+
+func _open_shop() -> void:
+	if hud.menu_visible or _npcs.is_empty():
+		return
+	_was_captured = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	get_tree().paused = true
+	hud.show_shop(str(_npcs[0].name))
+	sfx.play("buy", 0.0, -8.0)
 
 
 func _save() -> void:
