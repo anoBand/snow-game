@@ -101,44 +101,53 @@ static func tree(parent: Node, pos: Vector3, s: float) -> void:
 
 
 ## 생활관 앞 구역 하나.
+## 도로(치우는 곳) 양 끝 = 건물 양옆이 적재 구역. 경계에는 주황 말뚝 + 보이지 않는 벽(들어갈 수 없음).
 static func build(root: Node3D, zone: Dictionary) -> void:
 	var x0: float = zone.x_min
 	var x1: float = zone.x_max
-	var zr0: float = zone.road_z_min
-	var zr1: float = zone.road_z_max
-	var zd1: float = zone.dump_z_max
+	var z0: float = zone.z_min
+	var z1: float = zone.z_max
+	var dw: float = zone.dump_width
 	var w := x1 - x0
 	var cx := (x0 + x1) * 0.5
+	var cz := (z0 + z1) * 0.5
+	var zd := z1 - z0
+	var walk_z0 := z0 - 1.2 ## 건물 앞 보도
+	var fz := z1 + 0.6 ## 앞 울타리
 
 	# 바닥 충돌(넓게)
 	wall(root, Vector3(400, 1, 400), Vector3(0, -0.5, 0))
 
-	# 도로(아스팔트) + 중앙선 + 적재 구역 바닥
-	box(root, Vector3(w, 0.02, zr1 - zr0), Vector3(cx, -0.01, (zr0 + zr1) * 0.5), C_ASPHALT)
+	# 도로(아스팔트) + 중앙선, 양옆 적재 구역 바닥
+	box(root, Vector3(w, 0.02, zd), Vector3(cx, -0.01, cz), C_ASPHALT)
 	var x := x0 + 1.0
 	while x < x1 - 1.0:
-		box(root, Vector3(1.2, 0.004, 0.12), Vector3(x + 0.6, 0.002, (zr0 + zr1) * 0.5), C_LINE)
+		box(root, Vector3(1.2, 0.004, 0.12), Vector3(x + 0.6, 0.002, cz), C_LINE)
 		x += 2.4
-	box(root, Vector3(w, 0.02, zd1 - zr1), Vector3(cx, -0.01, (zr1 + zd1) * 0.5), C_DUMP_GROUND)
+	for side in [-1.0, 1.0]:
+		var dx: float = (x1 + dw * 0.5) if side > 0 else (x0 - dw * 0.5)
+		box(root, Vector3(dw, 0.02, zd), Vector3(dx, -0.01, cz), C_DUMP_GROUND)
 
 	# 구역 밖은 이미 쌓인 눈(움직이지 않는 판)
 	var far := 150.0
-	box(root, Vector3(far * 2, 0.12, far), Vector3(0, 0.06, zr0 - far * 0.5), C_SNOW)
-	box(root, Vector3(far * 2, 0.12, far), Vector3(0, 0.06, zd1 + far * 0.5), C_SNOW)
-	box(root, Vector3(far, 0.12, zd1 - zr0), Vector3(x0 - far * 0.5, 0.06, (zr0 + zd1) * 0.5), C_SNOW)
-	box(root, Vector3(far, 0.12, zd1 - zr0), Vector3(x1 + far * 0.5, 0.06, (zr0 + zd1) * 0.5), C_SNOW)
+	var gx0 := x0 - dw
+	var gx1 := x1 + dw
+	box(root, Vector3(far * 2, 0.12, far), Vector3(0, 0.06, z0 - far * 0.5), C_SNOW)
+	box(root, Vector3(far * 2, 0.12, far), Vector3(0, 0.06, z1 + far * 0.5), C_SNOW)
+	box(root, Vector3(far, 0.12, zd), Vector3(gx0 - far * 0.5, 0.06, cz), C_SNOW)
+	box(root, Vector3(far, 0.12, zd), Vector3(gx1 + far * 0.5, 0.06, cz), C_SNOW)
 
-	# 생활관 건물(도로 뒤)
-	var bz0 := zr0 - 1.2
+	# 생활관 건물(도로 뒤, 도로보다 좁게 → 양옆이 적재 구역)
+	var bz0 := walk_z0
 	var depth := 6.0
-	var bw := w + 6.0
+	var bw := w - 2.0
 	var bh := 6.6
 	box(root, Vector3(bw, bh, depth), Vector3(cx, bh * 0.5, bz0 - depth * 0.5), C_WALL, true)
 	box(root, Vector3(bw + 0.6, 0.35, depth + 0.6), Vector3(cx, bh + 0.17, bz0 - depth * 0.5), C_ROOF)
 	box(root, Vector3(bw + 0.5, 0.12, depth + 0.5), Vector3(cx, bh + 0.4, bz0 - depth * 0.5), C_SNOW)
 	box(root, Vector3(bw, 0.18, 0.25), Vector3(cx, 3.3, bz0 + 0.12), C_ROOF)
 	for floor_y in [1.7, 4.8]:
-		var wx := cx - bw * 0.5 + 1.6
+		var wx := cx - bw * 0.5 + 1.4
 		while wx < cx + bw * 0.5 - 1.0:
 			if absf(wx - cx) > 1.4 or floor_y > 3.0:
 				box(root, Vector3(1.3, 1.1, 0.06), Vector3(wx, floor_y, bz0 + 0.03), C_WINDOW)
@@ -147,34 +156,36 @@ static func build(root: Node3D, zone: Dictionary) -> void:
 	box(root, Vector3(2.6, 0.15, 1.2), Vector3(cx, 2.5, bz0 + 0.6), C_ROOF)
 	label(root, "제1생활관", Vector3(cx, 3.0, bz0 + 0.2), 64, Color("2b2b2b")).billboard = BaseMaterial3D.BILLBOARD_DISABLED
 
-	# 적재 구역 경계: 주황 말뚝 + 안내
-	var px := x0 + 0.5
-	while px <= x1 - 0.4:
-		cylinder(root, 0.03, 0.035, 1.3, Vector3(px, 0.65, zr1 + 0.12), C_POLE, 6)
-		cylinder(root, 0.03, 0.03, 0.18, Vector3(px, 1.22, zr1 + 0.12), C_POLE_TIP, 6)
-		px += 2.5
-	for lx in [x0 + 4.0, cx, x1 - 4.0]:
-		label(root, "↓ 눈 버리는 곳", Vector3(lx, 1.75, zr1 + 0.9), 40, Color("ffd9a8"))
+	# 도로 양 끝 경계: 주황 말뚝 + 줄 + 보이지 않는 벽(적재 구역에 못 들어감)
+	for ex in [x0, x1]:
+		var pz := walk_z0 + 0.3
+		while pz <= fz - 0.2:
+			cylinder(root, 0.03, 0.035, 1.0, Vector3(ex, 0.5, pz), C_POLE, 6)
+			cylinder(root, 0.03, 0.03, 0.14, Vector3(ex, 0.95, pz), C_POLE_TIP, 6)
+			pz += 1.25
+		box(root, Vector3(0.02, 0.02, fz - walk_z0), Vector3(ex, 0.75, (walk_z0 + fz) * 0.5), C_POLE)
+		wall(root, Vector3(0.2, 3.0, fz - walk_z0 + 0.5), Vector3(ex + (0.1 if ex > cx else -0.1), 1.5, (walk_z0 + fz) * 0.5))
 
-	# 울타리(적재 구역 너머)
-	var fz := zd1 + 0.6
-	var fx := x0 - 1.0
-	while fx <= x1 + 1.0:
+	# 건물 뒤로 돌아가지 못하게(건물 양옆 틈)
+	wall(root, Vector3(w, 3.0, 0.2), Vector3(cx, 1.5, walk_z0 - 0.1))
+
+	# 앞 울타리
+	var fx := gx0 - 0.5
+	while fx <= gx1 + 0.5:
 		box(root, Vector3(0.1, 1.4, 0.1), Vector3(fx, 0.7, fz), C_FENCE)
 		fx += 2.0
-	box(root, Vector3(w + 2.2, 0.06, 0.05), Vector3(cx, 1.15, fz), C_FENCE)
-	box(root, Vector3(w + 2.2, 0.06, 0.05), Vector3(cx, 0.55, fz), C_FENCE)
-	wall(root, Vector3(w + 4.0, 3.0, 0.3), Vector3(cx, 1.5, fz))
+	box(root, Vector3(gx1 - gx0 + 1.2, 0.06, 0.05), Vector3(cx, 1.15, fz), C_FENCE)
+	box(root, Vector3(gx1 - gx0 + 1.2, 0.06, 0.05), Vector3(cx, 0.55, fz), C_FENCE)
+	wall(root, Vector3(gx1 - gx0 + 4.0, 3.0, 0.3), Vector3(cx, 1.5, fz))
 
-	# 도로 양 끝: 통제 바리케이드
-	for ex in [x0 - 0.4, x1 + 0.4]:
-		var bz := zr0 - 1.2
+	# 적재 구역 바깥 끝: 통제 바리케이드(보기용)
+	for ex in [gx0 - 0.3, gx1 + 0.3]:
+		var bz := walk_z0
 		var i := 0
 		while bz < fz:
 			box(root, Vector3(0.25, 0.9, 1.0), Vector3(ex, 0.45, bz + 0.5), C_BARRIER_A if i % 2 == 0 else C_BARRIER_B)
 			bz += 1.0
 			i += 1
-		wall(root, Vector3(0.4, 3.0, fz - zr0 + 1.5), Vector3(ex, 1.5, (zr0 - 1.2 + fz) * 0.5))
 
 	# 배경: 나무, 산
 	var rng := RandomNumberGenerator.new()
@@ -185,7 +196,7 @@ static func build(root: Node3D, zone: Dictionary) -> void:
 		tree(root, Vector3(tx, 0.1, tz), rng.randf_range(0.9, 1.8))
 	for _i in range(30):
 		var side := -1.0 if rng.randf() < 0.5 else 1.0
-		var tx := side * rng.randf_range(14.0, 45.0)
+		var tx := side * rng.randf_range(gx1 + 2.0, 45.0)
 		var tz := rng.randf_range(-20.0, fz)
 		tree(root, Vector3(tx, 0.1, tz), rng.randf_range(0.9, 1.8))
 	for k in range(9):

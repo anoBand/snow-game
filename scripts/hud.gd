@@ -27,6 +27,9 @@ var _menu: ColorRect
 var _menu_title_hint: Label
 var _resume_btn: Button
 var _shop_box: VBoxContainer
+var _perk_box: VBoxContainer
+var _frost: ColorRect
+var _frost_tween: Tween
 var _menu_coins: Label
 var _reset_btn: Button
 var _reset_armed := false
@@ -115,6 +118,13 @@ func _ready() -> void:
 		l.add_theme_constant_override("outline_size", 10)
 	_banner.modulate.a = 0.0
 
+	_frost = ColorRect.new()
+	_frost.color = Color(0.75, 0.88, 1.0, 0.0)
+	_frost.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_frost.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(_frost)
+	root.move_child(_frost, 0)
+
 	_build_menu(root)
 
 	Game.coins_changed.connect(_on_coins)
@@ -184,7 +194,7 @@ func _build_menu(root: Control) -> void:
 	sb.set_corner_radius_all(10)
 	sb.set_content_margin_all(24)
 	panel.add_theme_stylebox_override("panel", sb)
-	panel.custom_minimum_size = Vector2(560, 0)
+	panel.custom_minimum_size = Vector2(880, 0)
 	center.add_child(panel)
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 10)
@@ -205,11 +215,13 @@ func _build_menu(root: Control) -> void:
 	var st := _label(shop_head, "보급(상점)", 22)
 	st.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_menu_coins = _label(shop_head, "", 20, Color("ffd36b"))
-	_shop_box = VBoxContainer.new()
-	_shop_box.add_theme_constant_override("separation", 6)
-	v.add_child(_shop_box)
+	var cols := HBoxContainer.new()
+	cols.add_theme_constant_override("separation", 28)
+	v.add_child(cols)
+	_shop_box = _shop_column(cols, "도구")
+	_perk_box = _shop_column(cols, "부가 능력")
 	v.add_child(HSeparator.new())
-	var help := _label(v, "WASD 이동 · 마우스 시점 · 클릭: 눈 담기 / 적재 구역에서 버리기\nE 또는 우클릭: 버리기 · Tab: 보급(상점) · Esc: 일시정지", 15, Color("9fb0c0"))
+	var help := _label(v, "WASD 이동 · 마우스 시점 · 클릭: 눈 담기 / 도로 양 끝 너머(건물 양옆)를 보고 클릭: 버리기\nEsc: 일시정지 · 보급, 다시 Esc: 계속", 15, Color("9fb0c0"))
 	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_reset_btn = Button.new()
 	_reset_btn.text = "처음부터 다시"
@@ -218,6 +230,18 @@ func _build_menu(root: Control) -> void:
 	_reset_btn.pressed.connect(_on_reset)
 	v.add_child(_reset_btn)
 	_menu.visible = false
+
+
+func _shop_column(parent: Control, title: String) -> VBoxContainer:
+	var col := VBoxContainer.new()
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.add_theme_constant_override("separation", 6)
+	parent.add_child(col)
+	_label(col, title, 16, Color("ffd9a8"))
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	col.add_child(box)
+	return box
 
 
 func show_menu(first: bool) -> void:
@@ -247,12 +271,13 @@ func _refresh_shop() -> void:
 	if _shop_box == null:
 		return
 	_menu_coins.text = "코인 %d" % int(Game.coins)
-	for c in _shop_box.get_children():
-		c.queue_free()
+	for box in [_shop_box, _perk_box]:
+		for c in box.get_children():
+			c.queue_free()
 	for u in Game.visible_upgrades():
 		var id: String = u.id
 		var row := HBoxContainer.new()
-		_shop_box.add_child(row)
+		(_perk_box if u.get("kind", "tool") == "perk" else _shop_box).add_child(row)
 		var info := VBoxContainer.new()
 		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(info)
@@ -264,7 +289,7 @@ func _refresh_shop() -> void:
 		_label(info, name_text, 18)
 		_label(info, str(u.desc), 14, Color("9fb0c0"))
 		var b := Button.new()
-		b.custom_minimum_size = Vector2(130, 40)
+		b.custom_minimum_size = Vector2(110, 40)
 		var p := Game.price(id)
 		if p < 0:
 			b.text = "완료"
@@ -282,8 +307,34 @@ func _refresh_shop() -> void:
 
 
 func _process(_delta: float) -> void:
-	if player != null:
-		_hint.text = player.hint if not menu_visible else ""
+	if player == null:
+		return
+	if menu_visible:
+		_hint.text = ""
+	elif player.shiver_left > 0.0:
+		_hint.text = "추워서 몸이 굳었다!"
+	elif Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+		_hint.text = "클릭하면 시점 조작"
+	else:
+		_hint.text = player.hint
+
+
+## 메뉴가 열려 있을 때 Esc → 계속.
+func _unhandled_input(event: InputEvent) -> void:
+	if menu_visible and event is InputEventKey and event.pressed and not event.echo \
+			and event.physical_keycode == KEY_ESCAPE:
+		get_viewport().set_input_as_handled()
+		resume_requested.emit()
+
+
+## 추위로 굳는 동안 화면이 하얗게 언다.
+func frost(duration: float) -> void:
+	if _frost_tween:
+		_frost_tween.kill()
+	_frost_tween = create_tween()
+	_frost_tween.tween_property(_frost, "color:a", 0.38, 0.15)
+	_frost_tween.tween_interval(maxf(0.0, duration - 0.5))
+	_frost_tween.tween_property(_frost, "color:a", 0.0, 0.35)
 
 
 func _on_coins(c: int) -> void:
@@ -300,8 +351,9 @@ func _on_carried(c: float, capacity: float) -> void:
 
 func _on_progress(ratio: float) -> void:
 	_ratio = ratio
-	_progress_bar.value = clampf(ratio / _goal, 0.0, 1.0)
-	_progress_label.text = "치운 정도 %d%%  (목표 %d%%)" % [int(ratio * 100.0), int(_goal * 100.0)]
+	var shown := clampf(ratio / _goal, 0.0, 1.0)
+	_progress_bar.value = shown
+	_progress_label.text = "치운 정도 %d%%  (목표 100%%)" % int(floor(shown * 100.0))
 	if Game.cleared:
 		_progress_label.text += "  · 개통 완료"
 

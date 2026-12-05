@@ -40,8 +40,9 @@ func _grid(b: Dictionary) -> SnowGrid:
 func test_grid(b: Dictionary) -> void:
 	print("격자")
 	var g := _grid(b)
-	_check(g.nx == 81 and g.nz == 31, "꼭짓점 수 81x31 (실제 %dx%d)" % [g.nx, g.nz])
+	_check(g.nx == 105 and g.nz == 21, "꼭짓점 수 105x21 (실제 %dx%d)" % [g.nx, g.nz])
 	_check(g.road_count == 81 * 21, "도로 꼭짓점 %d" % g.road_count)
+	_check(g.is_dump_x(-11.0) and g.is_dump_x(11.0) and not g.is_dump_x(10.0) and not g.is_dump_x(-10.0), "적재 구역은 도로 양 끝 바깥")
 	_check(g.clear_ratio() < 0.05, "처음에는 거의 안 치워짐")
 	var liters := g.road_liters()
 	_check(liters > 8000.0 and liters < 13000.0, "도로 눈 약 1만 L (실제 %d)" % int(liters))
@@ -56,7 +57,7 @@ func test_scoop(b: Dictionary) -> void:
 	_check(absf(before - g.total_liters() - got) < 0.01, "담은 만큼 격자에서 줄어듦")
 	var capped := g.scoop(1.0, 0.0, 0.4, 0.09, 3.0)
 	_check(absf(capped - 3.0) < 0.01, "남은 용량(3L)까지만 담음")
-	var none := g.scoop(0.0, 4.0, 0.4, 0.09, 100.0)
+	var none := g.scoop(11.5, 0.0, 0.4, 0.09, 100.0)
 	_check(none == 0.0, "적재 구역에서는 담기지 않음")
 	for _i in range(10):
 		g.scoop(0.0, 0.0, 0.3, 0.07, 1000.0)
@@ -69,12 +70,12 @@ func test_deposit(b: Dictionary) -> void:
 	var g := _grid(b)
 	var road := g.road_liters()
 	var before := g.total_liters()
-	var put := g.deposit(0.0, 3.8, 160.0, 0.65)
+	var put := g.deposit(11.5, 0.0, 160.0, 0.65)
 	_check(absf(put - 160.0) < 0.01, "160L 모두 쌓임")
 	_check(absf(g.total_liters() - before - 160.0) < 0.05, "부피 보존(무너짐 포함)")
 	_check(absf(g.road_liters() - road) < 0.001, "도로 쪽 눈은 그대로")
 	for _i in range(200):
-		g.deposit(0.0, 3.8, 160.0, 0.65)
+		g.deposit(11.5, 0.0, 160.0, 0.65)
 	var max_h := 0.0
 	for i in range(g.depths.size()):
 		max_h = maxf(max_h, g.depths[i])
@@ -91,8 +92,15 @@ func test_snowfall(b: Dictionary) -> void:
 	_check(g.clear_ratio() == 1.0, "1cm 쌓여도 아직 치운 상태(기준 2cm)")
 	g.snowfall(0.015)
 	_check(g.clear_ratio() == 0.0, "2.5cm 쌓이면 다시 덮임")
+	for i in range(g.depths.size()):
+		g.depths[i] = 0.0
+	g.drift(0.0, 0.0, 1.1, 0.04)
+	var covered := 1.0 - g.clear_ratio()
+	_check(covered > 0.01 and covered < 0.06, "눈보라 한 번에 도로 1~6%%가 다시 덮임 (실제 %.1f%%)" % (covered * 100.0))
+	_check(g.depths[g.nz / 2 * g.nx + 2] < 0.03, "눈보라는 적재 구역엔 안 쌓임")
 	g.snowfall(10.0)
-	_check(absf(g.depths[0] - g.max_depth) < 0.001, "도로 최대 깊이에서 멈춤")
+	var road_i := g.nz / 2 * g.nx + g.nx / 2
+	_check(absf(g.depths[road_i] - g.max_depth) < 0.001, "도로 최대 깊이에서 멈춤")
 
 
 func test_raycast(b: Dictionary) -> void:
@@ -102,8 +110,10 @@ func test_raycast(b: Dictionary) -> void:
 	_check(hit.get("hit", false) and hit.zone and not hit.dump, "발 앞 도로를 맞힘")
 	var hp: Vector3 = hit.get("pos", Vector3.ZERO)
 	_check(absf(hp.y - g.height_at(hp.x, hp.z)) < 0.02, "맞힌 높이가 눈 표면")
-	var hit2 := g.raycast(Vector3(0, 1.6, 1.5), Vector3(0, -1, 1.2).normalized(), 3.2)
-	_check(hit2.get("hit", false) and hit2.dump, "적재 구역을 맞힘")
+	var hit2 := g.raycast(Vector3(9.7, 1.6, 0), Vector3(1.2, -1, 0).normalized(), 3.2)
+	_check(hit2.get("hit", false) and hit2.dump, "도로 끝에서 적재 구역(건물 옆)을 맞힘")
+	var hit3 := g.raycast(Vector3(-9.7, 1.6, 0), Vector3(-1.2, -1, 0).normalized(), 3.2)
+	_check(hit3.get("hit", false) and hit3.dump, "반대쪽 적재 구역도 맞힘")
 	var sky := g.raycast(Vector3(0, 1.6, 0), Vector3(0, 0.2, 1).normalized(), 3.2)
 	_check(not sky.get("hit", false), "하늘을 보면 안 맞음")
 
@@ -124,6 +134,19 @@ func test_economy(b: Dictionary) -> void:
 	for u in game.visible_upgrades():
 		ids.append(u.id)
 	_check(not ids.has("gloves") and ids.has("bucket_size") and ids.has("boots"), "상점: 양동이용 + 공통만 보임")
+	var perks := []
+	for u in game.visible_upgrades("perk"):
+		perks.append(u.id)
+	_check(perks == ["hold", "boots", "throw", "thermal"], "부가 능력 목록 %s" % str(perks))
+	var st0: Dictionary = game.tool_stats()
+	_check(st0.hold == 0.0 and st0.cold_resist == 0.0, "부가 능력은 처음엔 없음")
+	game.coins = 1000.0
+	_check(game.buy("hold") and game.buy("throw") and game.buy("thermal"), "부가 능력 구매")
+	var st1: Dictionary = game.tool_stats()
+	_check(st1.hold >= 1.0, "꾹 눌러 계속 담기 해제")
+	_check(absf(st1.dump_reach - float(b.player.dump_reach) - 1.0) < 0.01, "던지기 거리 +1m")
+	_check(absf(st1.cold_resist - 0.35) < 0.01, "추위 저항 35%")
+	_check(not game.buy("hold"), "꾹 눌러 계속 담기는 한 번만")
 	game.coins = 0.0
 	_check(not game.buy("bucket_size"), "코인이 모자라면 못 삼")
 	game.carried_l = 100.0

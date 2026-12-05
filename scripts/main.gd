@@ -1,5 +1,5 @@
 extends Node3D
-## 메인: 세계를 만들고, 눈 내림 · 폭설 · 진행 판정 · 저장 · 메뉴를 돌린다.
+## 메인: 세계를 만들고, 눈 내림 · 폭설 경보(패널티) · 진행 판정 · 저장 · 메뉴를 돌린다.
 
 var grid: SnowGrid
 var field: SnowField
@@ -9,12 +9,17 @@ var sfx: Sfx
 
 var _snow_fx: CPUParticles3D
 var _storm_fx: CPUParticles3D
+var _gust_fx: CPUParticles3D
 var _tick := 0.0
 var _save_t := 0.0
 var _storm_t := 0.0
 var _storm_left := 0.0
+var _shiver_t := 0.0
+var _drift_t := 0.0
 var _was_captured := false
 var _font: Font
+var _rng := RandomNumberGenerator.new()
+var _debug_log := false ## 개발용 주소 옵션을 쓸 때만 콘솔에 진행을 찍는다(브라우저 확인용)
 
 const SPAWN := {"x": -8.0, "y": 0.05, "z": -1.0, "yaw": -PI / 2.0, "pitch": -0.25}
 const AUTOSAVE_S := 15.0
@@ -24,6 +29,7 @@ func _ready() -> void:
 	Game.load_game()
 	var b := Game.balance
 	_font = load(WorldBuilder.FONT_PATH)
+	_rng.randomize()
 	_build_environment()
 	WorldBuilder.build(self, b.zone)
 
@@ -57,6 +63,7 @@ func _ready() -> void:
 	_snow_fx = _make_snow(500, 0.0, 0.05)
 	_storm_fx = _make_snow(900, 2.5, 0.06)
 	_storm_fx.emitting = false
+	_gust_fx = _make_gust()
 
 	Game.coins_popped.connect(_pop_coins)
 	Game.zone_cleared.connect(func(_bonus: int) -> void:
@@ -67,9 +74,12 @@ func _ready() -> void:
 	Game.carried_changed.emit(Game.carried_l, Game.capacity_l())
 	_open_menu(true)
 
-	# 개발용: 주소 끝에 ?autostart(메뉴 건너뛰기), ?demo(자동으로 담기·버리기)
+	# 개발용: 주소 끝에 ?autostart(메뉴 건너뛰기), ?demo(자동으로 담기·버리기), ?storm(곧바로 폭설 경보)
 	var q := _web_query()
-	if q.contains("autostart") or q.contains("demo"):
+	_debug_log = q != ""
+	if q.contains("storm"):
+		_storm_t = 1.0
+	if q.contains("autostart") or q.contains("demo") or q.contains("storm"):
 		_resume()
 	if q.contains("demo"):
 		_run_demo()
@@ -79,24 +89,6 @@ func _web_query() -> String:
 	if OS.has_feature("web"):
 		return str(JavaScriptBridge.eval("window.location.search", true))
 	return ""
-
-
-func _run_demo() -> void:
-	await get_tree().create_timer(1.0).timeout
-	for cycle in range(4):
-		player.load_state({"x": -6.0 + cycle * 1.2, "y": 0.05, "z": -1.0, "yaw": PI, "pitch": -1.0})
-		await get_tree().create_timer(0.2).timeout
-		for _k in range(4):
-			player._cool = 0.0
-			player.primary()
-			await get_tree().create_timer(0.25).timeout
-		player.load_state({"x": -6.0 + cycle * 1.2, "y": 0.05, "z": 1.6, "yaw": PI, "pitch": -0.75})
-		await get_tree().create_timer(0.3).timeout
-		player._cool = 0.0
-		player.primary()
-		await get_tree().create_timer(0.4).timeout
-	player.load_state({"x": -3.0, "y": 0.05, "z": -0.5, "yaw": PI * 0.8, "pitch": -0.45})
-	print("DEMO_DONE")
 
 
 func _build_environment() -> void:
@@ -119,6 +111,16 @@ func _build_environment() -> void:
 	add_child(sun)
 
 
+func _snow_material(alpha: float) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	m.albedo_color = Color(1, 1, 1, alpha)
+	if alpha < 0.99:
+		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	return m
+
+
 func _make_snow(amount: int, wind: float, size: float) -> CPUParticles3D:
 	var p := CPUParticles3D.new()
 	p.amount = amount
@@ -134,11 +136,33 @@ func _make_snow(amount: int, wind: float, size: float) -> CPUParticles3D:
 	p.gravity = Vector3(wind * 0.4, -0.35, 0.0)
 	var q := QuadMesh.new()
 	q.size = Vector2(size, size)
-	var m := StandardMaterial3D.new()
-	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
-	m.albedo_color = Color(1, 1, 1, 0.95)
-	q.material = m
+	q.material = _snow_material(0.95)
+	p.mesh = q
+	add_child(p)
+	return p
+
+
+## 눈보라가 몰리는 자리에 잠깐 뿌옇게.
+func _make_gust() -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	p.emitting = false
+	p.one_shot = true
+	p.amount = 60
+	p.lifetime = 1.2
+	p.explosiveness = 0.8
+	p.local_coords = false
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	p.emission_sphere_radius = 1.0
+	p.direction = Vector3(1, -0.6, 0)
+	p.spread = 40.0
+	p.initial_velocity_min = 1.0
+	p.initial_velocity_max = 2.5
+	p.gravity = Vector3(0, -2.0, 0)
+	p.scale_amount_min = 1.0
+	p.scale_amount_max = 3.0
+	var q := QuadMesh.new()
+	q.size = Vector2(0.08, 0.08)
+	q.material = _snow_material(0.8)
 	p.mesh = q
 	add_child(p)
 	return p
@@ -166,26 +190,13 @@ func _process(delta: float) -> void:
 		_tick = 0.0
 		var ratio := grid.clear_ratio()
 		Game.progress_changed.emit(ratio)
-		if ratio >= 0.5 * float(Game.balance.zone.clear_ratio):
+		var goal := float(Game.balance.zone.clear_ratio)
+		if ratio >= 0.5 * goal:
 			Game.say_once("half", "half")
-		if ratio >= float(Game.balance.zone.clear_ratio):
+		if ratio >= goal:
 			Game.clear_zone()
 
-	# 폭설 경보
-	if _storm_left > 0.0:
-		_storm_left -= delta
-		if _storm_left <= 0.0:
-			_storm_fx.emitting = false
-			Game.storm_changed.emit(false)
-			Game.say("storm_end")
-			_storm_t = float(sf.storm_every_s)
-	else:
-		_storm_t -= delta
-		if _storm_t <= 0.0:
-			_storm_left = float(sf.storm_duration_s)
-			_storm_fx.emitting = true
-			Game.storm_changed.emit(true)
-			Game.say("storm")
+	_update_storm(delta, sf)
 
 	var above := player.global_position + Vector3(0, 8.0, 0)
 	_snow_fx.global_position = above
@@ -196,12 +207,53 @@ func _process(delta: float) -> void:
 		_save()
 
 
+## 폭설 경보: 눈이 많이 내리고, 추위로 몸이 굳고, 치운 곳에 눈보라가 몰린다.
+func _update_storm(delta: float, sf: Dictionary) -> void:
+	if _storm_left > 0.0:
+		_storm_left -= delta
+		_shiver_t -= delta
+		if _shiver_t <= 0.0:
+			_shiver_t = float(sf.shiver_every_s)
+			var resist := clampf(float(Game.tool_stats().cold_resist), 0.0, 0.9)
+			var dur := float(sf.shiver_s) * (1.0 - resist)
+			player.shiver(dur)
+			hud.frost(dur)
+			Game.say_once("shiver", "shiver")
+			if _debug_log:
+				print("SHIVER")
+		_drift_t -= delta
+		if _drift_t <= 0.0:
+			_drift_t = float(sf.drift_every_s)
+			var x := _rng.randf_range(grid.road_x_min, grid.road_x_max)
+			var z := _rng.randf_range(grid.z_min, grid.z_min + (grid.nz - 1) * grid.cell)
+			grid.drift(x, z, float(sf.drift_radius), float(sf.drift_depth))
+			field.mark_dirty()
+			_gust_fx.global_position = Vector3(x, 0.8, z)
+			_gust_fx.restart()
+		if _storm_left <= 0.0:
+			_storm_fx.emitting = false
+			Game.storm_changed.emit(false)
+			Game.say("storm_end")
+			_storm_t = float(sf.storm_every_s)
+	else:
+		_storm_t -= delta
+		if _storm_t <= 0.0:
+			_storm_left = float(sf.storm_duration_s)
+			_shiver_t = 2.0
+			_drift_t = 0.5
+			_storm_fx.emitting = true
+			Game.storm_changed.emit(true)
+			Game.say("storm")
+
+
 func _save() -> void:
 	_save_t = 0.0
 	Game.save_game(grid.depths, player.save_state())
 
 
 func _open_menu(first: bool) -> void:
+	if hud.menu_visible:
+		return
 	_was_captured = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	get_tree().paused = true
@@ -213,6 +265,7 @@ func _open_menu(first: bool) -> void:
 func _resume() -> void:
 	hud.hide_menu()
 	get_tree().paused = false
+	# 웹에서 Esc로 계속하면 브라우저가 마우스 잠금을 막는다 → 첫 클릭에 다시 잡는다(Player)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	Game.say_once("start", "start")
 
@@ -248,3 +301,22 @@ func _pop_coins(amount: int, pos: Vector3) -> void:
 	t.tween_property(l, "global_position", pos + Vector3(0, 0.9, 0), 0.9).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
 	t.parallel().tween_property(l, "modulate:a", 0.0, 0.9).set_delay(0.3)
 	t.tween_callback(l.queue_free)
+
+
+func _run_demo() -> void:
+	await get_tree().create_timer(1.0).timeout
+	for cycle in range(4):
+		player.load_state({"x": -6.0 + cycle * 1.2, "y": 0.05, "z": -1.0, "yaw": PI, "pitch": -1.0})
+		await get_tree().create_timer(0.2).timeout
+		for _k in range(4):
+			player._cool = 0.0
+			player.primary(false)
+			await get_tree().create_timer(0.25).timeout
+		# 도로 끝에서 적재 구역(건물 오른쪽 옆)을 보고 버리기
+		player.load_state({"x": 9.4, "y": 0.05, "z": -1.5 + cycle * 0.9, "yaw": -PI / 2.0, "pitch": -0.6})
+		await get_tree().create_timer(0.3).timeout
+		player._cool = 0.0
+		player.primary(false)
+		await get_tree().create_timer(0.4).timeout
+	player.load_state({"x": 6.0, "y": 0.05, "z": 1.8, "yaw": -PI * 0.62, "pitch": -0.3})
+	print("DEMO_DONE")

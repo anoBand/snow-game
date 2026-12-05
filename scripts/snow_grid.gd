@@ -2,14 +2,15 @@ class_name SnowGrid
 extends RefCounted
 ## 눈 높이 격자 (렌더링과 분리된 순수 로직).
 ## 꼭짓점마다 눈 깊이(m)를 저장한다. 꼭짓점 하나가 cell x cell 넓이를 대표한다.
-## z가 road_z_max보다 큰 꼭짓점은 적재 구역(버리는 곳), 나머지는 도로(치우는 곳).
+## 도로(치우는 곳)는 road_x_min~road_x_max, 그 양 끝 바깥이 적재 구역(버리는 곳, 건물 양옆).
 
-var x_min: float
+var x_min: float ## 격자 원점(적재 구역 포함)
 var z_min: float
 var cell: float
 var nx: int
 var nz: int
-var road_z_max: float
+var road_x_min: float
+var road_x_max: float
 var max_depth: float
 var pile_max: float
 var clear_depth: float
@@ -22,15 +23,17 @@ const REPOSE_SLOPE := 0.85 ## 눈 더미가 버틸 수 있는 최대 기울기(�
 
 
 func setup(zone: Dictionary, pile: Dictionary, seed_value: int = 1887) -> void:
-	x_min = float(zone.x_min)
-	z_min = float(zone.road_z_min)
 	cell = float(zone.cell)
-	road_z_max = float(zone.road_z_max)
+	road_x_min = float(zone.x_min)
+	road_x_max = float(zone.x_max)
+	var dw: float = float(zone.dump_width)
+	x_min = road_x_min - dw
+	z_min = float(zone.z_min)
 	max_depth = float(zone.max_depth)
 	clear_depth = float(zone.clear_depth)
 	pile_max = float(pile.max_height)
-	nx = int(round((float(zone.x_max) - x_min) / cell)) + 1
-	nz = int(round((float(zone.dump_z_max) - z_min) / cell)) + 1
+	nx = int(round((road_x_max + dw - x_min) / cell)) + 1
+	nz = int(round((float(zone.z_max) - z_min) / cell)) + 1
 	depths.resize(nx * nz)
 	dump_mask.resize(nx * nz)
 	var rng := RandomNumberGenerator.new()
@@ -39,9 +42,9 @@ func setup(zone: Dictionary, pile: Dictionary, seed_value: int = 1887) -> void:
 	var noise: float = float(zone.depth_noise)
 	road_count = 0
 	for iz in range(nz):
-		var dump := z_min + iz * cell > road_z_max + 0.001
 		for ix in range(nx):
 			var i := iz * nx + ix
+			var dump := is_dump_x(x_min + ix * cell)
 			dump_mask[i] = 1 if dump else 0
 			if not dump:
 				road_count += 1
@@ -53,8 +56,8 @@ func liters_per_meter() -> float:
 	return cell * cell * 1000.0
 
 
-func is_dump_z(z: float) -> bool:
-	return z > road_z_max
+func is_dump_x(x: float) -> bool:
+	return x < road_x_min - 0.001 or x > road_x_max + 0.001
 
 
 func contains(x: float, z: float) -> bool:
@@ -103,7 +106,7 @@ func raycast(origin: Vector3, dir: Vector3, max_dist: float) -> Dictionary:
 					b = m
 				else:
 					a = m
-			return {"hit": true, "pos": b, "zone": inside, "dump": inside and is_dump_z(b.z)}
+			return {"hit": true, "pos": b, "zone": inside, "dump": inside and is_dump_x(b.x)}
 		prev = p
 		t += step
 	return {"hit": false}
@@ -230,6 +233,26 @@ func snowfall(amount: float) -> void:
 		var cap := pile_max if dump_mask[i] == 1 else max_depth
 		if depths[i] < cap:
 			depths[i] = minf(cap, depths[i] + amount)
+
+
+## 눈보라가 몰린다(폭설 경보): 도로의 원 범위에 눈이 다시 쌓인다.
+func drift(cx: float, cz: float, radius: float, depth: float) -> void:
+	var ix0 := maxi(0, int(floor((cx - radius - x_min) / cell)))
+	var ix1 := mini(nx - 1, int(ceil((cx + radius - x_min) / cell)))
+	var iz0 := maxi(0, int(floor((cz - radius - z_min) / cell)))
+	var iz1 := mini(nz - 1, int(ceil((cz + radius - z_min) / cell)))
+	for iz in range(iz0, iz1 + 1):
+		for ix in range(ix0, ix1 + 1):
+			var i := iz * nx + ix
+			if dump_mask[i] == 1:
+				continue
+			var dx := x_min + ix * cell - cx
+			var dz := z_min + iz * cell - cz
+			var d := sqrt(dx * dx + dz * dz)
+			if d > radius:
+				continue
+			var w := 1.0 - 0.6 * (d / radius) * (d / radius)
+			depths[i] = minf(max_depth, depths[i] + depth * w)
 
 
 ## 도로에서 clear_depth보다 얕아진 꼭짓점 비율.

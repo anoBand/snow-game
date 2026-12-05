@@ -49,6 +49,7 @@ browser.newContext = async (o) => { const c = await origNewContext(o); await c.a
 
 await run('', 'menu', 'Godot Engine v', 2500);
 await run('?demo', 'demo', 'DEMO_DONE', 1500);
+await run('?storm', 'storm', 'SHIVER', 400);
 await browser.close();
 server.close();
 process.exit(failed ? 1 : 0);

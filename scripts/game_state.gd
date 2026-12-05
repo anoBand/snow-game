@@ -11,7 +11,7 @@ signal zone_cleared(bonus: int)
 signal coins_popped(amount: int, world_pos: Vector3)
 
 const SAVE_PATH := "user://save.dat"
-const SAVE_VERSION := 1
+const SAVE_VERSION := 2
 
 var balance: Dictionary = {}
 var coins := 0.0
@@ -67,11 +67,13 @@ func price(id: String) -> int:
 	return int(prices[lv]) if lv < prices.size() else -1
 
 
-## 지금 상점에 보일 업그레이드(현재 도구용 + 공통).
-func visible_upgrades() -> Array:
+## 지금 상점에 보일 업그레이드. kind: "tool"(지금 도구용) / "perk"(부가 능력). 빈 문자열이면 전부.
+func visible_upgrades(kind: String = "") -> Array:
 	var out := []
 	for u in upgrade_defs():
 		var t: String = u.get("tool", "")
+		if kind != "" and u.get("kind", "tool") != kind:
+			continue
 		if t == "" or t == tool_id():
 			out.append(u)
 	return out
@@ -101,6 +103,9 @@ func buy(id: String) -> bool:
 func tool_stats() -> Dictionary:
 	var t: Dictionary = (balance.tools[tool_id()] as Dictionary).duplicate()
 	t["walk_speed"] = float(balance.player.walk_speed)
+	t["dump_reach"] = float(balance.player.dump_reach)
+	t["cold_resist"] = 0.0
+	t["hold"] = 0.0
 	for u in upgrade_defs():
 		var stat: String = u.get("stat", "")
 		var tool: String = u.get("tool", "")
