@@ -22,7 +22,7 @@ await new Promise((r) => server.listen(8099, r));
 const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
 let failed = false;
 
-async function run(query, name, until, extraMs) {
+async function run(query, name, until, extraMs, act) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } });
   const page = await ctx.newPage();
   const logs = [];
@@ -32,6 +32,7 @@ async function run(query, name, until, extraMs) {
   await page.goto(`http://localhost:8099/index.html${query}`);
   await page.waitForFunction((u) => window.__seen && window.__seen.includes(u), until, { timeout: 90000 }).catch(() => {});
   await page.waitForTimeout(extraMs);
+  if (act) await act(page);
   const file = path.join(out, `${name}.png`);
   await page.screenshot({ path: file });
   const errs = logs.filter((l) => l.startsWith('[error]') || l.startsWith('[pageerror]') || /SCRIPT ERROR|ERROR:/.test(l));
@@ -59,10 +60,21 @@ const scenes = [
   ['?storm', 'storm', 'SHIVER', 400],
   ['?zone=3&shop', 'shop', 'Godot Engine v', 3000],
   ['?zone=5&ending', 'ending', 'Godot Engine v', 4500],
+  // 개발용 단축키: 2(코인 +1만) → 3(개통) → 4(다음 구역, 다시 불러옴) → 5(다음 도구)
+  ['?autostart&dev', 'devkeys', 'ZONE_READY', 1500, async (page) => {
+    await page.focus('canvas');
+    for (const k of ['Digit2', 'Digit3']) { await page.keyboard.press(k); await page.waitForTimeout(700); }
+    await page.keyboard.press('Digit4');
+    await page.waitForFunction(() => (window.__seen.match(/ZONE_READY/g) || []).length >= 2, null, { timeout: 60000 });
+    await page.waitForTimeout(2000);
+    await page.focus('canvas');
+    await page.keyboard.press('Digit5');
+    await page.waitForTimeout(1500);
+  }],
 ];
-for (const [q, name, until, extra] of scenes) {
+for (const [q, name, until, extra, act] of scenes) {
   if (only && !name.includes(only)) continue;
-  await run(q, name, until, extra);
+  await run(q, name, until, extra, act);
 }
 await browser.close();
 server.close();

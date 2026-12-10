@@ -49,6 +49,7 @@ var _tool_box: VBoxContainer
 var _perk_box: VBoxContainer
 
 var _goal := 0.97
+var _dev_help: Label
 
 const C_MUTED := Color("9fb0c0")
 const C_GOLD := Color("ffd36b")
@@ -142,6 +143,19 @@ func _ready() -> void:
 		l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
 		l.add_theme_constant_override("outline_size", 10)
 	_banner.modulate.a = 0.0
+
+	_dev_help = Label.new()
+	_dev_help.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT, Control.PRESET_MODE_MINSIZE, 12)
+	_dev_help.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_dev_help.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_dev_help.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_dev_help.add_theme_font_size_override("font_size", 13)
+	_dev_help.add_theme_color_override("font_color", Color(1.0, 0.86, 0.45, 0.9))
+	_dev_help.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+	_dev_help.add_theme_constant_override("outline_size", 4)
+	_dev_help.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_dev_help.visible = false
+	root.add_child(_dev_help)
 
 	_build_pause(root)
 	_build_shop(root)
@@ -487,6 +501,15 @@ func _process(_delta: float) -> void:
 		_hint.text = "클릭하면 시점 조작"
 	else:
 		_hint.text = player.hint
+
+
+func show_dev_help(text: String) -> void:
+	_dev_help.text = text.replace("  ", "\n").replace("개발용 키\n", "개발용 키\n")
+	_dev_help.visible = true
+
+
+func toggle_dev_help() -> void:
+	_dev_help.visible = not _dev_help.visible
 
 
 ## 창이 열려 있을 때 Esc → 닫고 계속.

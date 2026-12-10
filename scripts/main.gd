@@ -23,15 +23,18 @@ var _rng := RandomNumberGenerator.new()
 var _npcs: Array = []
 var _debug_log := false ## 개발용 주소 옵션을 쓸 때만 콘솔에 진행을 찍는다(브라우저 확인용)
 var _query := ""
+var _dev := false ## 개발용 단축키(웹 에디터에서 실행한 디버그 빌드, 또는 주소에 ?dev)
 
 const AUTOSAVE_S := 15.0
 const ZONE_TOOL := ["hand", "bucket", "pusher", "jet", "plow", "sun"] ## 개발용: 구역별로 쥐여 줄 도구
+const DEV_HELP := "개발용 키  1: 코인 +1천  2: 코인 +1만  3: 지금 구역 개통  4: 다음 구역  5: 다음 도구  6: 폭설 시작/끝  7: 전역 화면  0: 이 안내 숨기기"
 
 
 func _ready() -> void:
 	Game.load_game()
 	_query = _web_query()
 	_debug_log = _query != ""
+	_dev = OS.is_debug_build() or _query.contains("dev")
 	_apply_debug_zone()
 	var b := Game.balance
 	var z := Game.zone()
@@ -89,6 +92,10 @@ func _ready() -> void:
 	Game.progress_changed.emit(grid.clear_ratio())
 	Game.carried_changed.emit(Game.carried_l, Game.capacity_l())
 	_open_menu(true)
+	if _dev:
+		hud.show_dev_help(DEV_HELP)
+	if _debug_log:
+		print("ZONE_READY %d coins=%d tool=%s" % [Game.zone_index, int(Game.coins), Game.tool_id()])
 	_start_debug()
 
 
@@ -326,6 +333,95 @@ func _on_zone_cleared(_bonus: int) -> void:
 		Game.finished = true
 		_save()
 		get_tree().create_timer(4.0).timeout.connect(_show_ending)
+
+
+# ---------- 개발용 단축키 ----------
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not _dev or not (event is InputEventKey) or not event.pressed or event.echo:
+		return
+	var k: Key = event.physical_keycode
+	if not k in [KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7]:
+		return
+	# 다음 구역(4)은 장면을 다시 불러오므로 먼저 처리 끝 표시
+	get_viewport().set_input_as_handled()
+	match k:
+		KEY_1:
+			_dev_coins(1000)
+		KEY_2:
+			_dev_coins(10000)
+		KEY_3:
+			_dev_clear()
+		KEY_4:
+			_dev_next_zone()
+		KEY_5:
+			_dev_next_tool()
+		KEY_6:
+			_dev_storm()
+		KEY_7:
+			_show_ending()
+		KEY_0:
+			hud.toggle_dev_help()
+
+
+func _dev_say(text: String) -> void:
+	Game.radio.emit("[개발] " + text)
+	if _debug_log:
+		print("DEV " + text)
+
+
+func _dev_coins(n: int) -> void:
+	Game.coins += n
+	Game.coins_changed.emit(int(Game.coins))
+	_dev_say("코인 +%d" % n)
+
+
+## 도로 눈을 모두 없애고 개통(보너스 · 진급 포함).
+func _dev_clear() -> void:
+	for i in range(grid.depths.size()):
+		if grid.dump_mask[i] == 0:
+			grid.depths[i] = 0.0
+	field.mark_dirty()
+	Game.progress_changed.emit(grid.clear_ratio())
+	if Game.is_cleared():
+		_dev_say("도로 눈을 모두 치움(이미 개통)")
+	else:
+		Game.clear_zone()
+		_dev_say("%s 개통" % str(Game.zone().name))
+
+
+func _dev_next_zone() -> void:
+	if not Game.has_next_zone():
+		_dev_say("마지막 구역이다. 7로 전역 화면")
+		return
+	if not Game.is_cleared():
+		_dev_clear()
+	_dev_say("다음 구역으로: " + Game.next_zone_name())
+	_go_next_zone()
+
+
+## 다음 단계 도구를 공짜로(구역 제한 없이).
+func _dev_next_tool() -> void:
+	var order: Array = Game.TOOL_ORDER
+	var idx := order.find(Game.tool_id())
+	if idx < 0 or idx + 1 >= order.size():
+		_dev_say("이미 마지막 도구")
+		return
+	var next: String = order[idx + 1]
+	Game.levels[next] = 1
+	Game.carried_l = 0.0
+	Game.upgrades_changed.emit()
+	Game.carried_changed.emit(Game.carried_l, Game.capacity_l())
+	_dev_say("도구: " + str(Game.balance.tools[next].name))
+
+
+func _dev_storm() -> void:
+	if _storm_left > 0.0:
+		_storm_left = 0.01
+		_dev_say("폭설 끝")
+	else:
+		_storm_t = 0.0
+		_dev_say("폭설 시작")
 
 
 func _show_ending() -> void:
