@@ -5,6 +5,7 @@ extends CanvasLayer
 
 signal resume_requested
 signal reset_requested
+signal next_zone_requested
 
 var player: Player
 var menu_visible := false ## 일시정지 창이나 상점 창이 열려 있음
@@ -13,6 +14,7 @@ var _coins: Label
 var _carry_label: Label
 var _carry_bar: ProgressBar
 var _tool_label: Label
+var _rank_label: Label
 var _progress_bar: ProgressBar
 var _progress_label: Label
 var _storm_label: Label
@@ -37,6 +39,12 @@ var _reset_armed := false
 var _shop: ColorRect
 var _shop_title: Label
 var _shop_coins: Label
+var _shop_income: Label
+var _next_btn: Button
+
+# 전역(엔딩)
+var _ending: ColorRect
+var _ending_stats: Label
 var _tool_box: VBoxContainer
 var _perk_box: VBoxContainer
 
@@ -49,7 +57,7 @@ const C_HEAD := Color("ffd9a8")
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	_goal = float(Game.balance.zone.clear_ratio)
+	_goal = float(Game.zone().clear_ratio)
 	var root := Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -68,6 +76,7 @@ func _ready() -> void:
 	tl.add_child(v1)
 	_coins = _label(v1, "코인 0", 30)
 	_tool_label = _label(v1, "", 16, Color("c9d3dd"))
+	_rank_label = _label(v1, "", 16, Color("c9d3dd"))
 	_carry_label = _label(v1, "", 16)
 	_carry_bar = _bar(v1, Color("e9eef4"))
 
@@ -77,7 +86,7 @@ func _ready() -> void:
 	tr.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	var v2 := VBoxContainer.new()
 	tr.add_child(v2)
-	_label(v2, "구역: " + str(Game.balance.zone.name), 20)
+	_label(v2, "구역 %d/%d: %s" % [Game.zone_index + 1, Game.zones().size(), str(Game.zone().name)], 20)
 	_progress_label = _label(v2, "", 16)
 	_progress_bar = _bar(v2, Color("e8762c"))
 	_storm_label = _label(v2, "[ 폭설 경보 ]", 18, Color("ff8a6a"))
@@ -136,6 +145,7 @@ func _ready() -> void:
 
 	_build_pause(root)
 	_build_shop(root)
+	_build_ending(root)
 
 	Game.coins_changed.connect(_on_coins)
 	Game.carried_changed.connect(_on_carried)
@@ -278,6 +288,7 @@ func _slider_row(grid: GridContainer, title: String, key: String, lo: float, hi:
 
 func show_menu(first: bool) -> void:
 	_shop.visible = false
+	_ending.visible = false
 	menu_visible = true
 	_pause.visible = true
 	_reset_armed = false
@@ -306,6 +317,12 @@ func _build_shop(root: Control) -> void:
 	_shop_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_shop_coins = _label(head, "", 22, C_GOLD)
 	_label(v, "\"필요한 거 있나? 코인만 가져와라.\"", 16, C_MUTED)
+	_shop_income = _label(v, "", 15, C_MUTED)
+	_next_btn = Button.new()
+	_next_btn.add_theme_font_size_override("font_size", 20)
+	_next_btn.custom_minimum_size = Vector2(0, 46)
+	_next_btn.pressed.connect(func() -> void: next_zone_requested.emit())
+	v.add_child(_next_btn)
 	v.add_child(HSeparator.new())
 	var cols := HBoxContainer.new()
 	cols.add_theme_constant_override("separation", 28)
@@ -335,6 +352,7 @@ func _shop_column(parent: Control, title: String) -> VBoxContainer:
 
 func show_shop(npc_name: String) -> void:
 	_pause.visible = false
+	_ending.visible = false
 	menu_visible = true
 	_shop.visible = true
 	_shop_title.text = npc_name
@@ -345,12 +363,79 @@ func hide_menu() -> void:
 	menu_visible = false
 	_pause.visible = false
 	_shop.visible = false
+	_ending.visible = false
+
+
+# ---------- 전역(엔딩) ----------
+
+func _build_ending(root: Control) -> void:
+	_ending = ColorRect.new()
+	_ending.color = Color(0.97, 0.98, 1.0, 1.0)
+	_ending.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_ending.mouse_filter = Control.MOUSE_FILTER_STOP
+	root.add_child(_ending)
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_ending.add_child(center)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 14)
+	v.custom_minimum_size = Vector2(640, 0)
+	center.add_child(v)
+	var dark := Color("1d2530")
+	var t := _label(v, "전 역", 72, dark)
+	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var sub := _label(v, "부대의 모든 눈을 치웠다.\n행보관도, 당직사관도, 보급관도 더는 부르지 않는다.", 20, Color("3a4656"))
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_ending_stats = _label(v, "", 18, Color("4a5666"))
+	_ending_stats.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var twist := _label(v, "위병소를 나서는 순간, 하늘에서 눈이 내리기 시작했다.", 18, Color("6a7686"))
+	twist.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 16)
+	v.add_child(row)
+	var keep := Button.new()
+	keep.text = "계속 치우기"
+	keep.custom_minimum_size = Vector2(200, 46)
+	keep.pressed.connect(func() -> void: resume_requested.emit())
+	row.add_child(keep)
+	var again := Button.new()
+	again.text = "처음부터 (재입대)"
+	again.custom_minimum_size = Vector2(200, 46)
+	again.pressed.connect(func() -> void: reset_requested.emit())
+	row.add_child(again)
+	_ending.visible = false
+
+
+func show_ending(stats: Dictionary) -> void:
+	_pause.visible = false
+	_shop.visible = false
+	menu_visible = true
+	var secs := int(float(stats.time))
+	_ending_stats.text = "복무(플레이) 시간 %d시간 %d분\n치운 눈 %s L · 번 코인 %d" % [secs / 3600, (secs % 3600) / 60, _thousands(int(float(stats.liters))), int(float(stats.coins))]
+	_ending.visible = true
+	_ending.modulate.a = 0.0
+	create_tween().tween_property(_ending, "modulate:a", 1.0, 1.5)
+
+
+func _thousands(n: int) -> String:
+	var s := str(n)
+	var out := ""
+	while s.length() > 3:
+		out = "," + s.substr(s.length() - 3) + out
+		s = s.substr(0, s.length() - 3)
+	return s + out
 
 
 func _refresh_shop() -> void:
 	if _tool_box == null:
 		return
 	_shop_coins.text = "코인 %d" % int(Game.coins)
+	var inc := Game.income_per_min()
+	_shop_income.text = "후임들이 개통한 구역을 맡는 중: +%d 코인/분" % int(inc) if inc > 0.0 else ""
+	_shop_income.visible = inc > 0.0
+	_next_btn.visible = Game.is_cleared() and Game.has_next_zone()
+	_next_btn.text = "다음 구역으로 이동: %s  →" % Game.next_zone_name()
 	for box in [_tool_box, _perk_box]:
 		for c in box.get_children():
 			c.queue_free()
@@ -391,6 +476,9 @@ func _refresh_shop() -> void:
 func _process(_delta: float) -> void:
 	if player == null:
 		return
+	_carry_label.text = player.gauge_text
+	_carry_bar.value = clampf(player.gauge_value, 0.0, 1.0)
+	_carry_label.add_theme_color_override("font_color", Color("ff8a6a") if player.gauge_alert else Color.WHITE)
 	if menu_visible:
 		_hint.text = ""
 	elif player.shiver_left > 0.0:
@@ -417,17 +505,16 @@ func _on_coins(c: int) -> void:
 		_refresh_shop()
 
 
-func _on_carried(c: float, capacity: float) -> void:
-	_carry_label.text = "들고 있는 눈 %d / %d L" % [int(round(c)), int(round(capacity))]
-	_carry_bar.value = c / capacity if capacity > 0.0 else 0.0
+func _on_carried(_c: float, _capacity: float) -> void:
 	_tool_label.text = "도구: " + str(Game.balance.tools[Game.tool_id()].name)
+	_rank_label.text = "계급: " + Game.rank()
 
 
 func _on_progress(ratio: float) -> void:
 	var shown := clampf(ratio / _goal, 0.0, 1.0)
 	_progress_bar.value = shown
 	_progress_label.text = "치운 정도 %d%%  (목표 100%%)" % int(floor(shown * 100.0))
-	if Game.cleared:
+	if Game.is_cleared():
 		_progress_label.text += "  · 개통 완료"
 
 
@@ -452,8 +539,13 @@ func frost(duration: float) -> void:
 
 
 func _on_cleared(bonus: int) -> void:
-	_banner_title.text = "도로 개통!"
-	_banner_sub.text = "+%d 코인 · 진급: 일병\n(프로토타입은 여기까지. 계속 치워도 된다)" % bonus
+	_rank_label.text = "계급: " + Game.rank()
+	if bool(Game.zone().get("final", false)):
+		_banner_title.text = "전역!"
+		_banner_sub.text = "부대 전체 제설 완료"
+	else:
+		_banner_title.text = "%s 개통!" % str(Game.zone().name)
+		_banner_sub.text = "+%d 코인 · 진급: %s\n다음 구역(%s)은 %s에게 가면 보내준다" % [bonus, Game.rank(), Game.next_zone_name(), str(Game.zone().shop_npc.name)]
 	var t := create_tween()
 	t.tween_property(_banner, "modulate:a", 1.0, 0.3)
 	t.tween_interval(5.0)

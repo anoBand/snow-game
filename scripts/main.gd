@@ -1,5 +1,6 @@
 extends Node3D
-## 메인: 세계를 만들고, 눈 내림 · 폭설 경보(패널티) · 진행 판정 · 저장 · 메뉴를 돌린다.
+## 메인: 지금 구역(Game.zone())을 만들고, 눈 내림 · 폭설 경보(패널티) · 진행 판정 · 후임 수입 ·
+## 다음 구역 이동 · 전역 엔딩 · 저장 · 메뉴를 돌린다.
 
 var grid: SnowGrid
 var field: SnowField
@@ -21,24 +22,30 @@ var _font: Font
 var _rng := RandomNumberGenerator.new()
 var _npcs: Array = []
 var _debug_log := false ## 개발용 주소 옵션을 쓸 때만 콘솔에 진행을 찍는다(브라우저 확인용)
+var _query := ""
 
-const SPAWN := {"x": -8.0, "y": 0.05, "z": -1.0, "yaw": -PI / 2.0, "pitch": -0.25}
 const AUTOSAVE_S := 15.0
+const ZONE_TOOL := ["hand", "bucket", "pusher", "jet", "plow", "sun"] ## 개발용: 구역별로 쥐여 줄 도구
 
 
 func _ready() -> void:
 	Game.load_game()
+	_query = _web_query()
+	_debug_log = _query != ""
+	_apply_debug_zone()
 	var b := Game.balance
+	var z := Game.zone()
 	_font = load(WorldBuilder.FONT_PATH)
 	_rng.randomize()
-	_build_environment()
-	var world := WorldBuilder.build(self, b.zone)
-	_npcs = world.npcs
 
 	grid = SnowGrid.new()
-	grid.setup(b.zone, b.pile)
+	grid.setup(z, b.pile)
 	if Game.saved_depths.size() == grid.depths.size():
 		grid.depths = Game.saved_depths
+
+	_build_environment()
+	var world := WorldBuilder.build(self, z)
+	_npcs = world.npcs
 
 	field = SnowField.new()
 	field.grid = grid
@@ -53,7 +60,10 @@ func _ready() -> void:
 	player.field = field
 	player.sfx = sfx
 	player.npcs = _npcs
-	player.load_state(Game.saved_player if not Game.saved_player.is_empty() else SPAWN)
+	player.dump_sides = z.get("dump_sides", [])
+	var sp: Array = z.spawn
+	player.load_state(Game.saved_player if not Game.saved_player.is_empty() else
+		{"x": float(sp[0]), "y": 0.05, "z": float(sp[1]), "yaw": deg_to_rad(float(sp[2])), "pitch": -0.2})
 	add_child(player)
 	player.menu_requested.connect(_open_menu.bind(false))
 	player.shop_requested.connect(_open_shop)
@@ -63,6 +73,7 @@ func _ready() -> void:
 	add_child(hud)
 	hud.resume_requested.connect(_resume)
 	hud.reset_requested.connect(_reset)
+	hud.next_zone_requested.connect(_go_next_zone)
 
 	_snow_fx = _make_snow(500, 0.0, 0.05)
 	_storm_fx = _make_snow(900, 2.5, 0.06)
@@ -73,32 +84,12 @@ func _ready() -> void:
 	Game.coins_changed.connect(func(c: int) -> void:
 		if c >= _cheapest_price():
 			Game.say_once("shop_hint", "shop_hint"))
-	Game.zone_cleared.connect(func(_bonus: int) -> void:
-		sfx.play("fanfare", 0.0)
-		_save())
-	_storm_t = float(b.snowfall.storm_first_s)
+	Game.zone_cleared.connect(_on_zone_cleared)
+	_storm_t = float(b.storm.first_s)
 	Game.progress_changed.emit(grid.clear_ratio())
 	Game.carried_changed.emit(Game.carried_l, Game.capacity_l())
 	_open_menu(true)
-
-	# 개발용: 주소 끝에 ?autostart(메뉴 건너뛰기), ?demo(자동으로 담기·버리기), ?storm(곧바로 폭설 경보),
-	# ?shop(코인 260으로 상점 열기), ?talk(보급관 앞에 서기)
-	var q := _web_query()
-	_debug_log = q != ""
-	if q.contains("storm"):
-		_storm_t = 1.0
-	if q.contains("autostart") or q.contains("demo") or q.contains("storm") or q.contains("talk"):
-		_resume()
-	if q.contains("talk"):
-		player.load_state({"x": 1.6, "y": 0.05, "z": -1.0, "yaw": 0.0, "pitch": -0.05})
-		get_tree().create_timer(1.5).timeout.connect(func() -> void: print("TALK_READY " + player.hint))
-	if q.contains("demo"):
-		_run_demo()
-	if q.contains("shop"):
-		Game.coins = 260.0
-		Game.coins_changed.emit(int(Game.coins))
-		_resume()
-		_open_shop()
+	_start_debug()
 
 
 func _web_query() -> String:
@@ -107,7 +98,47 @@ func _web_query() -> String:
 	return ""
 
 
+## 개발용: ?zone=N 이면 그 구역에서 그 구역 도구를 들고 시작한다(저장은 덮어쓰지 않는 새 상태).
+func _apply_debug_zone() -> void:
+	var m := RegEx.create_from_string("zone=(\\d+)").search(_query)
+	if m == null:
+		return
+	var n := clampi(int(m.get_string(1)), 0, Game.zones().size() - 1)
+	Game.reset_game()
+	Game.zone_index = n
+	for i in range(n):
+		Game.cleared_zones.append(i)
+	for k in range(1, n + 1):
+		Game.levels[ZONE_TOOL[k]] = 1
+	Game.coins = 300.0
+	Game.flags["shop_hint"] = true
+
+
+func _start_debug() -> void:
+	var q := _query
+	if q.contains("storm"):
+		_storm_t = 1.0
+	if q.contains("autostart") or q.contains("demo") or q.contains("storm") or q.contains("talk") or q.contains("zone="):
+		_resume()
+	if q.contains("talk") and not _npcs.is_empty():
+		var base: Vector3 = _npcs[0].base
+		var to := Vector3((grid.road_x_min + grid.road_x_max) * 0.5, 0, (grid.road_z_min + grid.road_z_max) * 0.5) - base
+		to.y = 0
+		var stand := base + to.normalized() * 2.2
+		player.load_state({"x": stand.x, "y": 0.05, "z": stand.z, "yaw": atan2(to.x, to.z), "pitch": -0.05})
+		get_tree().create_timer(1.5).timeout.connect(func() -> void: print("TALK_READY " + player.hint))
+	if q.contains("shop"):
+		Game.coins = 260.0
+		Game.coins_changed.emit(int(Game.coins))
+		_open_shop()
+	if q.contains("ending"):
+		get_tree().create_timer(0.5).timeout.connect(_show_ending)
+	if q.contains("demo"):
+		_run_demo()
+
+
 func _build_environment() -> void:
+	var ext := maxf(grid.nx, grid.nz) * grid.cell * 0.5
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = Color("c4cdd7")
@@ -116,7 +147,7 @@ func _build_environment() -> void:
 	env.ambient_light_energy = 0.5
 	env.fog_enabled = true
 	env.fog_light_color = Color("c4cdd7")
-	env.fog_density = 0.012
+	env.fog_density = 0.012 * clampf(25.0 / maxf(ext, 1.0), 0.3, 1.0)
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -186,6 +217,7 @@ func _make_gust() -> CPUParticles3D:
 
 func _process(delta: float) -> void:
 	Game.play_time += delta
+	Game.add_income(delta)
 
 	# 포인터 잠금이 풀리면(웹에서 Esc) 일시정지
 	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
@@ -194,26 +226,24 @@ func _process(delta: float) -> void:
 		_open_menu(false)
 		return
 
-	var sf: Dictionary = Game.balance.snowfall
+	var sf: Dictionary = Game.zone().snowfall
 	var rate := float(sf.rate_m_per_min) / 60.0
 	if _storm_left > 0.0:
 		rate *= float(sf.storm_multiplier)
 
 	_tick += delta
 	if _tick >= 0.5:
-		grid.snowfall(rate * _tick)
+		var ratio := grid.snowfall(rate * _tick)
 		field.mark_dirty()
 		_tick = 0.0
-		var ratio := grid.clear_ratio()
 		Game.progress_changed.emit(ratio)
-		var goal := float(Game.balance.zone.clear_ratio)
+		var goal := float(Game.zone().clear_ratio)
 		if ratio >= 0.5 * goal:
-			Game.say_once("half", "half")
+			Game.say_once("half_%d" % Game.zone_index, "half")
 		if ratio >= goal:
 			Game.clear_zone()
 
 	_update_storm(delta, sf)
-
 	_face_player()
 
 	var above := player.global_position + Vector3(0, 8.0, 0)
@@ -225,38 +255,43 @@ func _process(delta: float) -> void:
 		_save()
 
 
-## 폭설 경보: 눈이 많이 내리고, 추위로 몸이 굳고, 치운 곳에 눈보라가 몰린다.
+## 폭설 경보: 눈이 많이 내리고, 추위로 몸이 굳고(제설차 안은 빼고), 치운 곳에 눈보라가 몰린다.
 func _update_storm(delta: float, sf: Dictionary) -> void:
+	var st: Dictionary = Game.balance.storm
 	if _storm_left > 0.0:
 		_storm_left -= delta
 		_shiver_t -= delta
 		if _shiver_t <= 0.0:
-			_shiver_t = float(sf.shiver_every_s)
-			var resist := clampf(float(Game.tool_stats().cold_resist), 0.0, 0.9)
-			var dur := float(sf.shiver_s) * (1.0 - resist)
-			player.shiver(dur)
-			hud.frost(dur)
-			Game.say_once("shiver", "shiver")
-			if _debug_log:
-				print("SHIVER")
+			_shiver_t = float(st.shiver_every_s)
+			if player.mode == "plow":
+				Game.say_once("warm_cab", "warm_cab")
+			else:
+				var resist := clampf(float(Game.tool_stats().cold_resist), 0.0, 0.9)
+				var dur := float(st.shiver_s) * (1.0 - resist)
+				player.shiver(dur)
+				hud.frost(dur)
+				Game.say_once("shiver", "shiver")
+				if _debug_log:
+					print("SHIVER")
 		_drift_t -= delta
 		if _drift_t <= 0.0:
-			_drift_t = float(sf.drift_every_s)
+			_drift_t = float(st.drift_every_s)
 			var x := _rng.randf_range(grid.road_x_min, grid.road_x_max)
-			var z := _rng.randf_range(grid.z_min, grid.z_min + (grid.nz - 1) * grid.cell)
+			var z := _rng.randf_range(grid.road_z_min, grid.road_z_max)
 			grid.drift(x, z, float(sf.drift_radius), float(sf.drift_depth))
 			field.mark_dirty()
 			_gust_fx.global_position = Vector3(x, 0.8, z)
+			_gust_fx.emission_sphere_radius = float(sf.drift_radius) * 0.8
 			_gust_fx.restart()
 		if _storm_left <= 0.0:
 			_storm_fx.emitting = false
 			Game.storm_changed.emit(false)
 			Game.say("storm_end")
-			_storm_t = float(sf.storm_every_s)
+			_storm_t = float(st.every_s)
 	else:
 		_storm_t -= delta
 		if _storm_t <= 0.0:
-			_storm_left = float(sf.storm_duration_s)
+			_storm_left = float(st.duration_s)
 			_shiver_t = 2.0
 			_drift_t = 0.5
 			_storm_fx.emitting = true
@@ -270,7 +305,7 @@ func _face_player() -> void:
 		var node: Node3D = n.node
 		var to := player.global_position - node.global_position
 		to.y = 0.0
-		if to.length() < 8.0 and to.length() > 0.3:
+		if to.length() < 10.0 and to.length() > 0.3:
 			var want := atan2(-to.x, -to.z)
 			node.rotation.y = lerp_angle(node.rotation.y, want, 0.1)
 
@@ -284,12 +319,45 @@ func _cheapest_price() -> int:
 	return best
 
 
+func _on_zone_cleared(_bonus: int) -> void:
+	sfx.play("fanfare", 0.0)
+	_save()
+	if bool(Game.zone().get("final", false)):
+		Game.finished = true
+		_save()
+		get_tree().create_timer(4.0).timeout.connect(_show_ending)
+
+
+func _show_ending() -> void:
+	if hud.menu_visible:
+		hud.hide_menu()
+	_was_captured = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	get_tree().paused = true
+	sfx.stop_loops()
+	hud.show_ending({
+		"time": Game.play_time,
+		"liters": Game.total_dumped_l,
+		"coins": Game.total_coins,
+	})
+
+
+func _go_next_zone() -> void:
+	if not Game.advance_zone():
+		return
+	sfx.stop_loops()
+	Game.save_game(PackedFloat32Array(), {})
+	get_tree().paused = false
+	get_tree().reload_current_scene()
+
+
 func _open_shop() -> void:
 	if hud.menu_visible or _npcs.is_empty():
 		return
 	_was_captured = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	get_tree().paused = true
+	sfx.stop_loops()
 	hud.show_shop(str(_npcs[0].name))
 	sfx.play("buy", 0.0, -8.0)
 
@@ -305,6 +373,8 @@ func _open_menu(first: bool) -> void:
 	_was_captured = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	get_tree().paused = true
+	if sfx != null:
+		sfx.stop_loops()
 	hud.show_menu(first)
 	if not first:
 		_save()
@@ -315,7 +385,9 @@ func _resume() -> void:
 	get_tree().paused = false
 	# 웹에서 Esc로 계속하면 브라우저가 마우스 잠금을 막는다 → 첫 클릭에 다시 잡는다(Player)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-	Game.say_once("start", "start")
+	var z := Game.zone()
+	if z.has("radio_arrive"):
+		Game.say_text_once("arrive_" + str(z.id), str(z.radio_arrive))
 
 
 func _reset() -> void:
@@ -340,7 +412,7 @@ func _pop_coins(amount: int, pos: Vector3) -> void:
 	l.outline_size = 14
 	l.modulate = Color("ffd36b")
 	l.outline_modulate = Color(0, 0, 0, 0.8)
-	l.pixel_size = 0.005
+	l.pixel_size = 0.005 * clampf(pos.distance_to(player.global_position) / 4.0, 1.0, 4.0)
 	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	l.no_depth_test = true
 	add_child(l)
@@ -351,20 +423,69 @@ func _pop_coins(amount: int, pos: Vector3) -> void:
 	t.tween_callback(l.queue_free)
 
 
+# ---------- 개발용 자동 데모(브라우저 확인) ----------
+
+func _wait(s: float) -> void:
+	await get_tree().create_timer(s).timeout
+
+
 func _run_demo() -> void:
-	await get_tree().create_timer(1.0).timeout
-	for cycle in range(4):
-		player.load_state({"x": -6.0 + cycle * 1.2, "y": 0.05, "z": -1.0, "yaw": PI, "pitch": -1.0})
-		await get_tree().create_timer(0.2).timeout
-		for _k in range(4):
-			player._cool = 0.0
-			player.primary(false)
-			await get_tree().create_timer(0.25).timeout
-		# 도로 끝에서 적재 구역(건물 오른쪽 옆)을 보고 버리기
-		player.load_state({"x": 9.4, "y": 0.05, "z": -1.5 + cycle * 0.9, "yaw": -PI / 2.0, "pitch": -0.6})
-		await get_tree().create_timer(0.3).timeout
-		player._cool = 0.0
-		player.primary(false)
-		await get_tree().create_timer(0.4).timeout
-	player.load_state({"x": 6.0, "y": 0.05, "z": 1.8, "yaw": -PI * 0.62, "pitch": -0.3})
-	print("DEMO_DONE")
+	await _wait(1.0)
+	var mode := player.mode
+	var r0 := grid.road_liters()
+	var c0 := Game.coins
+	var sides: Array = Game.zone().get("dump_sides", [])
+	var x_dump := sides.has("x+")
+	match mode:
+		"carry":
+			for cycle in range(4):
+				var sx := grid.road_x_max - 4.0 - cycle * 1.2 if x_dump else (grid.road_x_min + 4.0 + cycle * 1.2)
+				var sz := (grid.road_z_min + grid.road_z_max) * 0.5 - 0.5 + (cycle * 0.8 if x_dump else 0.0)
+				player.load_state({"x": sx, "y": 0.05, "z": sz, "yaw": PI, "pitch": -1.0})
+				await _wait(0.2)
+				for _k in range(4):
+					player._cool = 0.0
+					player.primary(false)
+					await _wait(0.25)
+				if x_dump:
+					player.load_state({"x": grid.road_x_max - 0.6, "y": 0.05, "z": sz, "yaw": -PI / 2.0, "pitch": -0.6})
+				else:
+					player.load_state({"x": sx, "y": 0.05, "z": grid.road_z_max - 0.6, "yaw": PI, "pitch": -0.6})
+				await _wait(0.3)
+				player._cool = 0.0
+				player.primary(false)
+				await _wait(0.4)
+		"push":
+			player.debug_hold = true
+			for lane in range(4):
+				var lx := grid.road_x_min + 6.0 + lane * 1.0
+				player.load_state({"x": lx, "y": 0.05, "z": grid.road_z_min + 0.4, "yaw": PI, "pitch": -0.5})
+				player.debug_move = Vector2(0, -1)
+				await _wait(2.4)
+				player.debug_move = Vector2.ZERO
+				await _wait(0.2)
+			player.debug_hold = false
+		"blow":
+			var bx := grid.road_x_min + 10.0
+			player.load_state({"x": bx, "y": 0.05, "z": grid.road_z_max - 4.0, "yaw": PI, "pitch": -0.2})
+			player.debug_hold = true
+			await _wait(4.0)
+			player.debug_hold = false
+			await _wait(0.3)
+		"plow":
+			player.load_state({"x": grid.road_x_max - 6.0, "y": 0.05, "z": grid.road_z_max - 2.0, "yaw": PI / 2.0, "pitch": -0.15})
+			player.debug_hold = true
+			player.debug_throttle = 1.0
+			await _wait(7.0)
+			player.debug_throttle = -1.0
+			await _wait(0.8)
+			player.debug_throttle = 0.0
+			player.debug_hold = false
+		"melt":
+			player.load_state({"x": 0.0, "y": 0.05, "z": grid.road_z_min + 3.0, "yaw": PI, "pitch": -0.3})
+			player.debug_hold = true
+			await _wait(4.0)
+			player.debug_hold = false
+			await _wait(0.6)
+	await _wait(0.6)
+	print("DEMO_DONE mode=%s cleared_L=%d coins=+%d progress=%d%%" % [mode, int(r0 - grid.road_liters()), int(Game.coins - c0), int(grid.clear_ratio() * 100.0)])

@@ -1,6 +1,7 @@
 class_name ViewModel
 extends Node3D
-## 화면 아래에 보이는 손 · 양동이. 카메라의 자식.
+## 화면 아래에 보이는 손 · 양동이 · 비행기 엔진 노즐 · 인공 태양 리모컨. 카메라의 자식.
+## (넉가래 · 제설차는 몸에 붙는 모델이라 Rigs에서 만든다.)
 
 const C_GLOVE := Color("4b5a3c")
 const C_CUFF := Color("39452e")
@@ -16,6 +17,10 @@ var _bucket: Node3D
 var _bucket_snow: MeshInstance3D
 var _bucket_mound: MeshInstance3D
 var _anim: Node3D
+var _jet: Node3D
+var _remote: Node3D
+var _remote_screen: MeshInstance3D
+var _shake := 0.0
 var _fill := 0.0
 var _tween: Tween
 
@@ -100,6 +105,78 @@ func _ready() -> void:
 	handle.position = Vector3(0, 0.17, 0)
 	_bucket.add_child(handle)
 
+	# 비행기 엔진: 오른쪽 아래에 든 엔진(앞이 분사구)
+	_jet = Node3D.new()
+	_jet.position = Vector3(0.24, -0.08, -0.22)
+	_jet.scale = Vector3.ONE * 0.6
+	_anim.add_child(_jet)
+	var body2 := MeshInstance3D.new()
+	var jm := CylinderMesh.new()
+	jm.top_radius = 0.16
+	jm.bottom_radius = 0.19
+	jm.height = 0.62
+	jm.radial_segments = 9
+	jm.rings = 1
+	body2.mesh = jm
+	body2.material_override = WorldBuilder.mat(WorldBuilder.C_METAL)
+	body2.rotation.x = -PI / 2.0
+	_jet.add_child(body2)
+	var nozzle := MeshInstance3D.new()
+	var nm := CylinderMesh.new()
+	nm.top_radius = 0.1
+	nm.bottom_radius = 0.16
+	nm.height = 0.18
+	nm.radial_segments = 9
+	nm.rings = 1
+	nozzle.mesh = nm
+	nozzle.material_override = WorldBuilder.mat(WorldBuilder.C_METAL_DARK)
+	nozzle.rotation.x = -PI / 2.0
+	nozzle.position = Vector3(0, 0, -0.4)
+	_jet.add_child(nozzle)
+	var intake := MeshInstance3D.new()
+	var im := TorusMesh.new()
+	im.inner_radius = 0.15
+	im.outer_radius = 0.2
+	im.rings = 9
+	im.ring_segments = 4
+	intake.mesh = im
+	intake.material_override = WorldBuilder.mat(Color("2c3036"))
+	intake.rotation.x = PI / 2.0
+	intake.position = Vector3(0, 0, 0.31)
+	_jet.add_child(intake)
+	for side in [-1.0, 1.0]:
+		var grip := _mesh_box(Vector3(0.08, 0.06, 0.12), C_GLOVE)
+		grip.position = Vector3(0.2 * side, -0.05, 0.05)
+		_jet.add_child(grip)
+
+	# 인공 태양 리모컨
+	_remote = Node3D.new()
+	_remote.position = Vector3(0.1, 0.02, -0.06)
+	_remote.rotation = Vector3(0.5, 0.15, 0)
+	_anim.add_child(_remote)
+	_remote.add_child(_mesh_box(Vector3(0.09, 0.035, 0.16), Color("2f3338")))
+	_remote_screen = _mesh_box(Vector3(0.06, 0.004, 0.04), Color("ffd36b"))
+	_remote_screen.material_override = WorldBuilder.mat(Color("ffd36b"), true)
+	_remote_screen.position = Vector3(0, 0.02, -0.04)
+	_remote.add_child(_remote_screen)
+	var btn := _mesh_box(Vector3(0.03, 0.012, 0.03), WorldBuilder.C_RED)
+	btn.position = Vector3(0, 0.022, 0.03)
+	_remote.add_child(btn)
+	var ant := MeshInstance3D.new()
+	var am := CylinderMesh.new()
+	am.top_radius = 0.004
+	am.bottom_radius = 0.006
+	am.height = 0.14
+	am.radial_segments = 4
+	ant.mesh = am
+	ant.material_override = WorldBuilder.mat(WorldBuilder.C_METAL_DARK)
+	ant.position = Vector3(0.03, 0.06, -0.08)
+	ant.rotation.x = -0.4
+	_remote.add_child(ant)
+	var rg := _mesh_box(Vector3(0.1, 0.06, 0.1), C_GLOVE)
+	rg.position = Vector3(0, -0.035, 0.05)
+	_remote.add_child(rg)
+
 	set_tool(Game.tool_id())
 	set_fill(0.0)
 
@@ -116,6 +193,15 @@ func _mesh_box(size: Vector3, color: Color) -> MeshInstance3D:
 func set_tool(id: String) -> void:
 	_hands.visible = id == "hand"
 	_bucket.visible = id == "bucket"
+	_jet.visible = id == "jet"
+	_remote.visible = id == "sun"
+
+
+## 비행기 엔진을 켜는 동안 덜덜, 리모컨 화면 밝기(에너지).
+func set_activity(shake: float, energy: float = 1.0) -> void:
+	_shake = shake
+	if _remote_screen != null:
+		_remote_screen.visible = energy > 0.05
 
 
 func set_fill(ratio: float) -> void:
@@ -155,4 +241,5 @@ func _play(offset: Vector3, rot: Vector3, t_in: float, t_out: float) -> void:
 
 ## 걸을 때 흔들림.
 func bob(phase: float, amount: float) -> void:
-	position = BASE + Vector3(cos(phase * 0.5) * 0.012, absf(sin(phase)) * -0.018, 0) * amount
+	var jitter := Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * 0.008 * _shake
+	position = BASE + Vector3(cos(phase * 0.5) * 0.012, absf(sin(phase)) * -0.018, 0) * amount + jitter

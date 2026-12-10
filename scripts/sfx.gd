@@ -5,6 +5,7 @@ extends Node
 const RATE := 22050
 
 var _players: Dictionary = {}
+var _loops: Dictionary = {} ## 계속 나는 소리(비행기 엔진, 제설차, 인공 태양)
 
 
 func _ready() -> void:
@@ -14,6 +15,65 @@ func _ready() -> void:
 	_add("deny", _tone([196.0, 185.0], 0.14, 0.25), 1)
 	_add("buy", _tone([880.0, 1108.7, 1318.5], 0.30, 0.22), 1)
 	_add("fanfare", _tone([523.3, 659.3, 784.0, 1046.5], 0.9, 0.22), 1)
+	_add("push", _noise(0.18, 0.7, 900.0, 31, 0.2), 2)
+	_add_loop("jet", _loop_noise(1.0, 0.55, 5200.0, 0.0, 41))
+	_add_loop("engine", _loop_noise(1.0, 0.6, 260.0, 55.0, 43))
+	_add_loop("sun", _loop_noise(1.0, 0.25, 1200.0, 110.0, 47))
+
+
+func _add_loop(sound_name: String, stream: AudioStreamWAV) -> void:
+	var p := AudioStreamPlayer.new()
+	p.stream = stream
+	p.bus = "SFX"
+	p.volume_db = -60.0
+	add_child(p)
+	_loops[sound_name] = p
+
+
+## 계속 나는 소리: level 0이면 멈춤, 0~1이면 그 크기로. pitch로 엔진 회전 느낌.
+func loop(sound_name: String, level: float, pitch: float = 1.0) -> void:
+	var p: AudioStreamPlayer = _loops.get(sound_name)
+	if p == null:
+		return
+	if level <= 0.01:
+		if p.playing:
+			p.stop()
+		return
+	p.volume_db = linear_to_db(clampf(level, 0.0, 1.0))
+	p.pitch_scale = clampf(pitch, 0.3, 3.0)
+	if not p.playing:
+		p.play()
+
+
+func stop_loops() -> void:
+	for k in _loops:
+		(_loops[k] as AudioStreamPlayer).stop()
+
+
+## 반복용 소리: 걸러 낸 잡음 + (있으면) 낮은 사인파. 처음과 끝이 이어지게 둘 다 0 근처로 맞춘다.
+func _loop_noise(dur: float, vol: float, cutoff: float, hum_hz: float, seed_value: int) -> AudioStreamWAV:
+	var n := int(dur * RATE)
+	var data := PackedByteArray()
+	data.resize(n * 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value
+	var a := 1.0 - exp(-TAU * cutoff / RATE)
+	var y := 0.0
+	var fade := int(0.02 * RATE)
+	for i in range(n):
+		var t := float(i) / RATE
+		y += a * (rng.randf_range(-1.0, 1.0) - y)
+		var s := y * 2.2
+		if hum_hz > 0.0:
+			s = s * 0.6 + sin(TAU * hum_hz * t) * 0.5 + sin(TAU * hum_hz * 2.0 * t) * 0.2
+		var edge := minf(1.0, minf(float(i) / fade, float(n - 1 - i) / fade))
+		s *= lerpf(0.6, 1.0, edge)
+		data.encode_s16(i * 2, int(clampf(s * vol, -1.0, 1.0) * 32767.0))
+	var w := _wav(data)
+	w.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	w.loop_begin = 0
+	w.loop_end = n
+	return w
 
 
 ## 같은 소리가 겹쳐 나도록 플레이어를 여러 개 둔다.

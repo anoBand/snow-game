@@ -47,14 +47,23 @@ const initScript = `window.__seen='';const _l=console.log;console.log=function(.
 const origNewContext = browser.newContext.bind(browser);
 browser.newContext = async (o) => { const c = await origNewContext(o); await c.addInitScript(initScript); return c; };
 
-const only = process.argv[4];
-if (!only) {
-await run('', 'menu', 'Godot Engine v', 2500);
-await run('?demo', 'demo', 'DEMO_DONE', 1500);
-await run('?storm', 'storm', 'SHIVER', 400);
+const only = process.argv[4]; // 이름 일부(예: zone3)만 돌리기
+const scenes = [
+  ['', 'menu', 'Godot Engine v', 2500],
+  ['?zone=0&demo', 'zone1-barracks', 'DEMO_DONE', 800],
+  ['?zone=1&demo', 'zone2-parade', 'DEMO_DONE', 800],
+  ['?zone=2&demo', 'zone3-entry', 'DEMO_DONE', 800],
+  ['?zone=3&demo', 'zone4-runway', 'DEMO_DONE', 300],
+  ['?zone=4&demo', 'zone5-highway', 'DEMO_DONE', 300],
+  ['?zone=5&demo', 'zone6-base', 'DEMO_DONE', 300],
+  ['?storm', 'storm', 'SHIVER', 400],
+  ['?zone=3&shop', 'shop', 'Godot Engine v', 3000],
+  ['?zone=5&ending', 'ending', 'Godot Engine v', 4500],
+];
+for (const [q, name, until, extra] of scenes) {
+  if (only && !name.includes(only)) continue;
+  await run(q, name, until, extra);
 }
-await run('?shop', 'shop', 'Godot Engine v', 3000);
-if (!only) await run('?talk', 'talk', 'TALK_READY', 600);
 await browser.close();
 server.close();
 process.exit(failed ? 1 : 0);

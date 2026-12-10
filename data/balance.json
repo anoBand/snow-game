@@ -1,42 +1,100 @@
 {
-  "_note": "프로토타입 수치. 단위: 길이 m, 부피 L(리터), 시간 초. 바꾼 뒤 다시 빌드하면 바로 반영된다.",
-  "coin_per_liter": 0.2,
-  "zone": {
-    "name": "생활관 앞",
-    "_layout": "도로는 x_min~x_max, z_min~z_max. 적재 구역은 도로 양 끝(건물 양옆)에 dump_width만큼. 적재 구역에는 들어갈 수 없고 도로에서 클릭해서 버린다.",
-    "x_min": -10.0,
-    "x_max": 10.0,
-    "z_min": -2.5,
-    "z_max": 2.5,
-    "dump_width": 3.0,
-    "cell": 0.25,
-    "initial_depth": 0.10,
-    "depth_noise": 0.025,
-    "max_depth": 0.40,
-    "clear_depth": 0.02,
-    "_clear_ratio": "화면에는 목표 100%로 보이고, 실제로는 이 비율을 넘으면 100%로 친다(남은 자투리 때문에 끝나지 않는 일 방지).",
-    "clear_ratio": 0.97,
-    "clear_bonus": 500,
-    "_shop_npc": "구역마다 건물 쪽에 서 있는 보급관. 보고 클릭하면 상점(보급)이 열린다.",
-    "shop_npc": {"name": "보급관", "x": 1.6, "z": -3.25}
+  "_note": "수치 모음. 단위: 길이 m, 부피 L(리터), 시간 초. 바꾼 뒤 다시 빌드하면 바로 반영된다.",
+
+  "_ranks": "개통한 구역 수에 따른 계급. 마지막 구역을 개통하면 전역.",
+  "ranks": ["이병", "일병", "상병", "병장", "분대장", "말년 병장", "전역"],
+
+  "_zones": "구역 순서대로. road = 치우는 곳 [x0, x1, z0, z1], dump_sides = 적재 구역이 붙는 쪽(x-, x+, z-, z+), walk = 걸을 수 있는 곳(도로 + 건물 앞 보도). pay = 1L당 코인, maintain_income = 개통 뒤 후임이 맡아서 들어오는 코인/분.",
+  "zones": [
+    {
+      "id": "barracks", "name": "생활관 앞", "type": "barracks",
+      "road": [-10.0, 10.0, -2.5, 2.5], "dump_sides": ["x-", "x+"], "dump_width": 3.0,
+      "walk": [-10.0, 10.0, -3.7, 3.1], "building_side": "z-",
+      "cell": 0.25, "initial_depth": 0.10, "depth_noise": 0.025, "max_depth": 0.40, "clear_depth": 0.02, "clear_ratio": 0.97,
+      "pay": 0.2, "clear_bonus": 500, "maintain_income": 20,
+      "road_color": "3b3f45",
+      "snowfall": {"rate_m_per_min": 0.0005, "storm_multiplier": 8, "drift_radius": 1.1, "drift_depth": 0.04},
+      "spawn": [-8.0, -1.0, -90.0],
+      "shop_npc": {"name": "보급관", "x": 1.6, "z": -3.25},
+      "radio_arrive": "행보관: 생활관 앞 도로, 점호 전까지 싹 치운다. 장비? 손 있잖아. 눈은 건물 양옆에 버려라.",
+      "radio_cleared": "행보관: 도로 개통. 수고했다... 연병장도 있는 거 알지? 보급관한테 가면 보내준다."
+    },
+    {
+      "id": "parade", "name": "연병장", "type": "parade",
+      "road": [-12.0, 12.0, -8.0, 8.0], "dump_sides": ["x-", "x+"], "dump_width": 3.5,
+      "walk": [-12.0, 12.0, -9.8, 8.0], "building_side": "z-",
+      "cell": 0.25, "initial_depth": 0.10, "depth_noise": 0.03, "max_depth": 0.45, "clear_depth": 0.02, "clear_ratio": 0.96,
+      "pay": 0.1, "clear_bonus": 1000, "maintain_income": 40,
+      "road_color": "8a7a63",
+      "snowfall": {"rate_m_per_min": 0.0006, "storm_multiplier": 8, "drift_radius": 1.8, "drift_depth": 0.04},
+      "spawn": [-6.0, -8.5, -90.0],
+      "shop_npc": {"name": "보급관", "x": 4.0, "z": -9.3},
+      "radio_arrive": "행보관: 연병장이다. 넓지? 내일 아침 행사 있다. 사열대 양옆으로 버려라.",
+      "radio_cleared": "행보관: 연병장 끝. 다음은 부대 진입로다. 보급관한테 넉가래 받아 가라."
+    },
+    {
+      "id": "entry", "name": "부대 진입로", "type": "entry",
+      "road": [-25.0, 25.0, -3.0, 3.0], "dump_sides": ["z-", "z+"], "dump_width": 3.0,
+      "walk": [-25.0, 25.0, -3.0, 3.0], "building_side": "x+",
+      "cell": 0.25, "initial_depth": 0.15, "depth_noise": 0.03, "max_depth": 0.45, "clear_depth": 0.025, "clear_ratio": 0.96,
+      "pay": 0.1, "clear_bonus": 1500, "maintain_income": 60,
+      "road_color": "3b3f45",
+      "snowfall": {"rate_m_per_min": 0.0008, "storm_multiplier": 8, "drift_radius": 1.8, "drift_depth": 0.05},
+      "spawn": [-22.0, 0.0, -90.0],
+      "shop_npc": {"name": "보급관", "x": 25.6, "z": 1.2},
+      "radio_arrive": "당직사관: 부대 진입로다. 보급 트럭 들어와야 한다. 길 양옆으로 밀어 버려라.",
+      "radio_cleared": "당직사관: 진입로 개통. 공군 쪽에서 활주로 지원 요청이 왔다. 비행기 엔진 준비해 놨다더라."
+    },
+    {
+      "id": "runway", "name": "비행장 활주로", "type": "runway",
+      "road": [-40.0, 40.0, -10.0, 10.0], "dump_sides": ["z-", "z+"], "dump_width": 5.0,
+      "walk": [-40.0, 40.0, -10.0, 10.0], "building_side": "x-",
+      "cell": 0.5, "initial_depth": 0.15, "depth_noise": 0.04, "max_depth": 0.5, "clear_depth": 0.03, "clear_ratio": 0.95,
+      "pay": 0.03, "clear_bonus": 2500, "maintain_income": 100,
+      "road_color": "8d9196",
+      "snowfall": {"rate_m_per_min": 0.001, "storm_multiplier": 7, "drift_radius": 4.0, "drift_depth": 0.05},
+      "spawn": [-37.0, -6.0, -90.0],
+      "shop_npc": {"name": "정비관", "x": -40.6, "z": -6.0},
+      "radio_arrive": "정비관: 활주로 80미터. 진짜 비행기 엔진이다. 활주로 양옆으로 날려라. 오래 켜면 과열된다.",
+      "radio_cleared": "정비관: 활주로 개통. 보급로가 막혀서 난리다. 제설차 키 받아 가라."
+    },
+    {
+      "id": "highway", "name": "보급로", "type": "highway",
+      "road": [-80.0, 80.0, -9.0, 9.0], "dump_sides": ["z-", "z+"], "dump_width": 5.0,
+      "walk": [-80.0, 80.0, -9.0, 9.0], "building_side": "x+",
+      "cell": 0.5, "initial_depth": 0.20, "depth_noise": 0.05, "max_depth": 0.6, "clear_depth": 0.04, "clear_ratio": 0.95,
+      "pay": 0.015, "clear_bonus": 4000, "maintain_income": 160,
+      "road_color": "3b3f45",
+      "snowfall": {"rate_m_per_min": 0.0015, "storm_multiplier": 6, "drift_radius": 5.0, "drift_depth": 0.06},
+      "spawn": [76.0, 6.0, 90.0],
+      "shop_npc": {"name": "수송관", "x": 80.6, "z": 6.0},
+      "radio_arrive": "수송관: 보급로 160미터. 눈은 가까운 갓길 쪽으로 뿌려진다. 가운데부터 바깥으로 몇 번 지나가라.",
+      "radio_cleared": "수송관: 보급로 뚫렸다! 이제 부대 전체만 남았다... 행정반에서 이상한 걸 준비했다더라."
+    },
+    {
+      "id": "base", "name": "부대 전체", "type": "base",
+      "road": [-36.0, 36.0, -36.0, 36.0], "dump_sides": ["x-", "x+"], "dump_width": 6.0,
+      "walk": [-36.0, 36.0, -36.0, 36.0], "building_side": "z-",
+      "cell": 1.0, "initial_depth": 0.30, "depth_noise": 0.06, "max_depth": 0.8, "clear_depth": 0.05, "clear_ratio": 0.95,
+      "pay": 0.006, "clear_bonus": 0, "maintain_income": 0,
+      "road_color": "6d6658",
+      "snowfall": {"rate_m_per_min": 0.003, "storm_multiplier": 4, "drift_radius": 7.0, "drift_depth": 0.06},
+      "spawn": [0.0, -33.0, 180.0],
+      "shop_npc": {"name": "행정보급관", "x": 0.0, "z": -36.6},
+      "final": true,
+      "radio_arrive": "행정보급관: 부대 전체다. 끝이 안 보이지? 그래서 준비했다. 인공 태양. 비싸니까 아껴 써라.",
+      "radio_cleared": "행정보급관: ...다 녹였다고? 너 전역이다."
+    }
+  ],
+
+  "storm": {
+    "_note": "폭설 경보 일정(모든 구역 공통). 동안: shiver_every_s마다 shiver_s초 추위로 못 움직임(제설차 안은 따뜻해서 없음), drift_every_s마다 도로 아무 곳에 눈보라가 몰림(진행도 하락).",
+    "first_s": 150, "every_s": 200, "duration_s": 25,
+    "shiver_every_s": 6.0, "shiver_s": 1.6, "drift_every_s": 3.0
   },
-  "snowfall": {
-    "rate_m_per_min": 0.0005,
-    "storm_first_s": 150,
-    "storm_every_s": 200,
-    "storm_duration_s": 25,
-    "storm_multiplier": 8,
-    "_storm_penalty": "폭설 경보 동안: shiver_every_s마다 shiver_s초 동안 추위로 몸이 굳어 못 움직인다. drift_every_s마다 도로 아무 곳에 눈보라가 몰려 drift_depth만큼 다시 쌓인다(진행도 하락).",
-    "shiver_every_s": 6.0,
-    "shiver_s": 1.6,
-    "drift_every_s": 3.0,
-    "drift_radius": 1.1,
-    "drift_depth": 0.04
-  },
-  "pile": {
-    "max_height": 1.8,
-    "radius": 0.65
-  },
+
+  "pile": {"max_height": 1.8, "radius": 0.65},
+
   "player": {
     "walk_speed": 4.0,
     "reach": 3.2,
@@ -45,44 +103,59 @@
     "carry_slow": 0.25,
     "mouse_sensitivity": 0.0025
   },
+
+  "_tools": "mode: carry(클릭으로 담아 옮기기) / push(누른 채 밀기) / blow(누르면 바람) / plow(운전) / melt(조준해서 녹이기).",
   "tools": {
-    "hand": {
-      "name": "맨손",
-      "scoop_radius": 0.30,
-      "scoop_depth": 0.07,
-      "capacity_l": 30,
-      "cooldown": 0.22
-    },
-    "bucket": {
-      "name": "양동이",
-      "scoop_radius": 0.40,
-      "scoop_depth": 0.09,
-      "capacity_l": 160,
-      "cooldown": 0.30
-    }
+    "hand": {"name": "맨손", "mode": "carry", "scoop_radius": 0.30, "scoop_depth": 0.07, "capacity_l": 30, "cooldown": 0.22},
+    "bucket": {"name": "양동이", "mode": "carry", "scoop_radius": 0.40, "scoop_depth": 0.09, "capacity_l": 160, "cooldown": 0.30,
+      "radio": "보급관: 양동이 1개 불출. 잃어버리면 네 돈이다."},
+    "pusher": {"name": "넉가래", "mode": "push", "blade_width": 0.9, "capacity_l": 120, "push_slow": 0.85, "full_slow": 0.45,
+      "radio": "보급관: 넉가래다. 누른 채로 밀고 가서 적재 구역에 밀어 넣어라. 들 필요 없다."},
+    "jet": {"name": "비행기 엔진", "mode": "blow", "reach": 7.0, "half_angle_deg": 22.0, "rate": 0.10, "throw": 6.0, "heat_s": 10.0, "cool_s": 4.0,
+      "radio": "정비관: 퇴역한 전투기 엔진이다. 누르고 있으면 바람이 나간다. 적재 구역 쪽을 보고 쏴라."},
+    "plow": {"name": "제설차", "mode": "plow", "blade_width": 2.6, "max_speed": 7.0, "accel": 4.0, "turn_rate": 1.1, "cast": 3.0,
+      "radio": "수송관: 제설차 키다. W/S로 가고 서고, A/D로 핸들. 누르고 있으면 날이 내려간다."},
+    "sun": {"name": "인공 태양", "mode": "melt", "radius": 6.0, "rate": 0.05, "energy_s": 12.0, "recharge_s": 6.0, "reach": 45.0,
+      "radio": "행정보급관: 인공 태양 리모컨이다. 녹일 곳을 보고 누르고 있어라. 에너지 다 쓰면 충전될 때까지 기다리고."}
   },
-  "_upgrades": "kind: tool(도구 업그레이드, tool이 지금 도구와 같을 때만 보임) / perk(부가 능력, 도구와 상관없음). stat에 mul(곱하기 비율) 또는 add(더하기)를 단계마다 적용.",
+
+  "_upgrades": "kind: tool(도구 · 도구 업그레이드) / perk(부가 능력). tool = 이 도구를 쓰고 있을 때만 보임(빈 값이면 항상). zone_min = 이 구역부터 보임. unlock = 사면 이 도구로 바뀜. stat에 mul(비율) 또는 add(더하기)를 단계마다 적용.",
   "upgrades": [
     {"id": "gloves", "kind": "tool", "name": "방한 장갑", "desc": "맨손으로 한 번에 담는 양 +30%", "tool": "hand", "stat": "scoop_depth", "mul": 0.3, "prices": [20, 50, 100]},
     {"id": "arms", "kind": "tool", "name": "끌어안기", "desc": "맨손으로 들 수 있는 양 +15L", "tool": "hand", "stat": "capacity_l", "add": 15, "prices": [30, 80]},
-    {"id": "bucket", "kind": "tool", "name": "양동이 불출", "desc": "도구: 양동이. 많이 담아 옮긴다", "tool": "hand", "prices": [200]},
+    {"id": "bucket", "kind": "tool", "name": "양동이 불출", "desc": "도구: 양동이. 많이 담아 옮긴다", "tool": "hand", "unlock": "bucket", "prices": [200]},
     {"id": "bucket_size", "kind": "tool", "name": "큰 양동이", "desc": "양동이 용량 +60L", "tool": "bucket", "stat": "capacity_l", "add": 60, "prices": [150, 300, 500]},
     {"id": "bucket_scoop", "kind": "tool", "name": "퍼담기 요령", "desc": "양동이로 한 번에 담는 양 +25%", "tool": "bucket", "stat": "scoop_depth", "mul": 0.25, "prices": [120, 280]},
-    {"id": "hold", "kind": "perk", "name": "꾹 눌러 계속 담기", "desc": "마우스를 누르고 있으면 계속 담고, 계속 버린다", "tool": "", "stat": "hold", "add": 1, "prices": [60]},
-    {"id": "boots", "kind": "perk", "name": "전투화 끈 조이기", "desc": "이동 속도 +10%", "tool": "", "stat": "walk_speed", "mul": 0.1, "prices": [40, 120, 250]},
-    {"id": "throw", "kind": "perk", "name": "멀리 던지기", "desc": "버릴 수 있는 거리 +1m", "tool": "", "stat": "dump_reach", "add": 1.0, "prices": [50, 150]},
+    {"id": "pusher", "kind": "tool", "name": "넉가래 불출", "desc": "도구: 넉가래. 누른 채 밀고 가서 적재 구역에 밀어 넣는다", "tool": "bucket", "zone_min": 2, "unlock": "pusher", "prices": [3000]},
+    {"id": "pusher_blade", "kind": "tool", "name": "넓은 넉가래 날", "desc": "날 폭 +0.3m", "tool": "pusher", "stat": "blade_width", "add": 0.3, "prices": [800, 1600]},
+    {"id": "pusher_load", "kind": "tool", "name": "깊은 날", "desc": "한 번에 밀 수 있는 양 +60L", "tool": "pusher", "stat": "capacity_l", "add": 60, "prices": [700, 1400]},
+    {"id": "jet", "kind": "tool", "name": "비행기 엔진 인수", "desc": "도구: 비행기 엔진. 누르고 있으면 바람으로 날린다(과열 주의)", "tool": "pusher", "zone_min": 3, "unlock": "jet", "prices": [5000]},
+    {"id": "jet_power", "kind": "tool", "name": "출력 개조", "desc": "바람 세기 +30%", "tool": "jet", "stat": "rate", "mul": 0.3, "prices": [1500, 3000]},
+    {"id": "jet_cool", "kind": "tool", "name": "냉각 장치", "desc": "과열까지 +5초", "tool": "jet", "stat": "heat_s", "add": 5.0, "prices": [1200, 2400]},
+    {"id": "jet_throw", "kind": "tool", "name": "노즐 교체", "desc": "날아가는 거리 +2m", "tool": "jet", "stat": "throw", "add": 2.0, "prices": [1500]},
+    {"id": "plow", "kind": "tool", "name": "제설차 배차", "desc": "도구: 제설차. 운전하며 날로 밀어 갓길로 뿌린다", "tool": "jet", "zone_min": 4, "unlock": "plow", "prices": [8000]},
+    {"id": "plow_blade", "kind": "tool", "name": "광폭 날", "desc": "날 폭 +0.6m", "tool": "plow", "stat": "blade_width", "add": 0.6, "prices": [2500, 5000]},
+    {"id": "plow_speed", "kind": "tool", "name": "엔진 튜닝", "desc": "최고 속도 +20%", "tool": "plow", "stat": "max_speed", "mul": 0.2, "prices": [2000, 4000]},
+    {"id": "plow_cast", "kind": "tool", "name": "멀리 뿌리기", "desc": "눈 뿌리는 거리 +1.5m", "tool": "plow", "stat": "cast", "add": 1.5, "prices": [2500]},
+    {"id": "sun", "kind": "tool", "name": "인공 태양 도입", "desc": "도구: 인공 태양. 조준한 곳의 눈을 녹인다", "tool": "plow", "zone_min": 5, "unlock": "sun", "prices": [12000]},
+    {"id": "sun_heat", "kind": "tool", "name": "핵융합 출력 상향", "desc": "녹이는 속도 +40%", "tool": "sun", "stat": "rate", "mul": 0.4, "prices": [4000, 8000]},
+    {"id": "sun_size", "kind": "tool", "name": "태양 확대", "desc": "녹이는 범위 +2m", "tool": "sun", "stat": "radius", "add": 2.0, "prices": [5000]},
+    {"id": "sun_battery", "kind": "tool", "name": "대용량 축전지", "desc": "에너지 +8초", "tool": "sun", "stat": "energy_s", "add": 8.0, "prices": [4000]},
+    {"id": "hold", "kind": "perk", "name": "꾹 눌러 계속 담기", "desc": "맨손·양동이: 누르고 있으면 계속 담고, 계속 버린다", "tool": "", "stat": "hold", "add": 1, "prices": [60]},
+    {"id": "boots", "kind": "perk", "name": "전투화 끈 조이기", "desc": "걷는 속도 +10%", "tool": "", "stat": "walk_speed", "mul": 0.1, "prices": [40, 120, 250]},
+    {"id": "throw", "kind": "perk", "name": "멀리 던지기", "desc": "맨손·양동이: 버릴 수 있는 거리 +1m", "tool": "", "stat": "dump_reach", "add": 1.0, "prices": [50, 150]},
     {"id": "thermal", "kind": "perk", "name": "방한 내복", "desc": "폭설 때 추위로 굳는 시간 -35%", "tool": "", "stat": "cold_resist", "add": 0.35, "prices": [80, 200]}
   ],
+
   "radio": {
-    "start": "행보관: 생활관 앞 도로, 점호 전까지 싹 치운다. 장비? 손 있잖아. 눈은 건물 양옆에 버려라.",
-    "shop_hint": "보급관: 코인 좀 모았나? 생활관 앞으로 와라. 장비 내준다.",
-    "first_dump": "행보관: 그래, 양옆으로 버려. 길 위에 다시 버리면 다시 치운다.",
-    "full": "들 수 있는 만큼 찼다. 도로 양 끝, 말뚝 너머를 보고 클릭해서 버리자.",
-    "bucket": "보급관: 양동이 1개 불출. 잃어버리면 네 돈이다.",
+    "shop_hint": "보급관: 코인 좀 모았나? 이리 와라. 장비 내준다.",
+    "first_dump": "행보관: 그래, 적재 구역으로. 길 위에 다시 버리면 다시 치운다.",
+    "full": "들 수 있는 만큼 찼다. 말뚝 너머 적재 구역을 보고 클릭해서 버리자.",
     "half": "행보관: 반 왔다. 눈은 안 멈춘다.",
     "storm": "당직사관: 폭설 경보다! 치운 데가 다시 덮인다. 몸 조심해라.",
     "shiver": "너무 추워서 몸이 굳었다... (방한 내복이 있으면 덜 굳는다)",
     "storm_end": "당직사관: 폭설 경보 해제.",
-    "cleared": "행보관: 도로 개통. 수고했다... 연병장도 있는 거 알지?"
+    "overheat": "엔진 과열! 식을 때까지 못 쓴다.",
+    "warm_cab": "제설차 안은 따뜻하다. 폭설에도 몸이 안 굳는다."
   }
 }
