@@ -1,32 +1,43 @@
 class_name Hud
 extends CanvasLayer
-## 화면 UI: 코인, 들고 있는 양, 구역 진행, 무전, 안내,
-## 일시정지(설정) 창, 보급관 상점 창.
+## 화면 UI: 코인 · 도구 · 계급 · 게이지, 지금 구역 · 부대 전체 진행 · 미니맵, 가진 도구 줄,
+## 무전, 안내, 알림, 배너, 일시정지(설정) 창, NPC 상점 창, 전역 화면.
 
 signal resume_requested
 signal reset_requested
-signal next_zone_requested
 
 var player: Player
-var menu_visible := false ## 일시정지 창이나 상점 창이 열려 있음
+var grid: SnowGrid
+var frontier: Frontier
+var npcs: Array = []
+var menu_visible := false ## 일시정지 · 상점 · 엔딩 창이 열려 있음
 
 var _coins: Label
 var _carry_label: Label
 var _carry_bar: ProgressBar
 var _tool_label: Label
 var _rank_label: Label
-var _progress_bar: ProgressBar
-var _progress_label: Label
+var _loc_label: Label
+var _plot_label: Label
+var _plot_bar: ProgressBar
+var _overall_label: Label
 var _storm_label: Label
+var _minimap: Minimap
+var _toolbar: PanelContainer
+var _toolbar_box: HBoxContainer
 var _hint: Label
+var _toast: Label
+var _toast_tween: Tween
 var _radio_panel: PanelContainer
 var _radio_label: Label
 var _radio_tween: Tween
 var _banner: VBoxContainer
 var _banner_title: Label
 var _banner_sub: Label
+var _banner_tween: Tween
 var _frost: ColorRect
 var _frost_tween: Tween
+var _dev_help: Label
 
 # 일시정지(설정)
 var _pause: ColorRect
@@ -37,28 +48,32 @@ var _reset_armed := false
 
 # 상점
 var _shop: ColorRect
+var _shop_npc: Dictionary = {}
 var _shop_title: Label
+var _shop_line: Label
 var _shop_coins: Label
 var _shop_income: Label
-var _next_btn: Button
+var _tool_box: VBoxContainer
+var _perk_col: VBoxContainer
+var _perk_box: VBoxContainer
 
 # 전역(엔딩)
 var _ending: ColorRect
 var _ending_stats: Label
-var _tool_box: VBoxContainer
-var _perk_box: VBoxContainer
-
-var _goal := 0.97
-var _dev_help: Label
 
 const C_MUTED := Color("9fb0c0")
 const C_GOLD := Color("ffd36b")
 const C_HEAD := Color("ffd9a8")
+const SHOP_LINES := {
+	"supply": "\"필요한 거 있나? 코인만 가져와라.\"",
+	"mech": "\"활주로는 사람 손으로는 못 치운다. 엔진을 써라.\"",
+	"transport": "\"보급로는 제설차로 미는 거다. 키 줄까?\"",
+	"admin": "\"부대 전체를 녹여 버리는 방법이 있다. 비싸지만.\"",
+}
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	_goal = float(Game.zone().clear_ratio)
 	var root := Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -70,7 +85,7 @@ func _ready() -> void:
 	_frost.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_frost)
 
-	# 왼쪽 위: 코인 · 들고 있는 양
+	# 왼쪽 위: 코인 · 도구 · 계급 · 게이지
 	var tl := _panel(root)
 	tl.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT, Control.PRESET_MODE_MINSIZE, 16)
 	var v1 := VBoxContainer.new()
@@ -81,17 +96,21 @@ func _ready() -> void:
 	_carry_label = _label(v1, "", 16)
 	_carry_bar = _bar(v1, Color("e9eef4"))
 
-	# 오른쪽 위: 구역 진행
+	# 오른쪽 위: 지금 구역 · 부대 전체 · 미니맵
 	var tr := _panel(root)
 	tr.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 16)
 	tr.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	var v2 := VBoxContainer.new()
 	tr.add_child(v2)
-	_label(v2, "구역 %d/%d: %s" % [Game.zone_index + 1, Game.zones().size(), str(Game.zone().name)], 20)
-	_progress_label = _label(v2, "", 16)
-	_progress_bar = _bar(v2, Color("e8762c"))
+	_loc_label = _label(v2, "", 20)
+	_plot_label = _label(v2, "", 16)
+	_plot_bar = _bar(v2, Color("e8762c"))
+	_overall_label = _label(v2, "", 15, Color("c9d3dd"))
 	_storm_label = _label(v2, "[ 폭설 경보 ]", 18, Color("ff8a6a"))
 	_storm_label.visible = false
+	_minimap = Minimap.new()
+	_minimap.custom_minimum_size = Vector2(250, 112)
+	v2.add_child(_minimap)
 
 	# 가운데 조준점
 	var cross := ColorRect.new()
@@ -104,17 +123,29 @@ func _ready() -> void:
 	cross.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(cross)
 
-	# 아래 가운데: 안내
-	_hint = Label.new()
-	_hint.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 110)
-	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_hint.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_hint.grow_vertical = Control.GROW_DIRECTION_BEGIN
-	_hint.add_theme_font_size_override("font_size", 20)
-	_hint.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
-	_hint.add_theme_constant_override("outline_size", 6)
-	_hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(_hint)
+	# 아래 가운데: 안내 · 가진 도구
+	_hint = _center_label(root, 20, 110)
+	_toolbar = _panel(root)
+	_toolbar.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 16)
+	_toolbar.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_toolbar.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_toolbar_box = HBoxContainer.new()
+	_toolbar_box.add_theme_constant_override("separation", 14)
+	_toolbar.add_child(_toolbar_box)
+
+	# 가운데 위쪽: 짧은 알림
+	_toast = Label.new()
+	_toast.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_toast.offset_top = 150
+	_toast.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_toast.add_theme_font_size_override("font_size", 24)
+	_toast.add_theme_color_override("font_color", C_GOLD)
+	_toast.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	_toast.add_theme_constant_override("outline_size", 8)
+	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_toast.modulate.a = 0.0
+	root.add_child(_toast)
 
 	# 왼쪽 아래: 무전
 	_radio_panel = _panel(root)
@@ -127,7 +158,7 @@ func _ready() -> void:
 	_radio_panel.add_child(_radio_label)
 	_radio_panel.modulate.a = 0.0
 
-	# 가운데 배너(구역 개통)
+	# 가운데 배너(개통 · 진급)
 	_banner = VBoxContainer.new()
 	_banner.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
 	_banner.offset_top -= 120
@@ -136,7 +167,7 @@ func _ready() -> void:
 	_banner.grow_vertical = Control.GROW_DIRECTION_BOTH
 	_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(_banner)
-	_banner_title = _label(_banner, "", 56, C_GOLD)
+	_banner_title = _label(_banner, "", 52, C_GOLD)
 	_banner_sub = _label(_banner, "", 22)
 	for l in [_banner_title, _banner_sub]:
 		l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -161,15 +192,22 @@ func _ready() -> void:
 	_build_shop(root)
 	_build_ending(root)
 
+	_minimap.grid = grid
+	_minimap.player = player
+	_minimap.frontier = frontier
+	_minimap.npcs = npcs
+
 	Game.coins_changed.connect(_on_coins)
-	Game.carried_changed.connect(_on_carried)
-	Game.upgrades_changed.connect(_refresh_shop)
+	Game.carried_changed.connect(func(_c: float, _cap: float) -> void: _refresh_tool())
+	Game.tool_changed.connect(func(_t: String) -> void: _refresh_tool())
+	Game.upgrades_changed.connect(_on_upgrades)
 	Game.radio.connect(show_radio)
 	Game.storm_changed.connect(func(on: bool) -> void: _storm_label.visible = on)
-	Game.progress_changed.connect(_on_progress)
-	Game.zone_cleared.connect(_on_cleared)
+	Game.plot_cleared.connect(_on_plot_cleared)
+	Game.rank_changed.connect(_on_rank)
 	_on_coins(int(Game.coins))
-	_on_carried(Game.carried_l, Game.capacity_l())
+	_refresh_tool()
+	set_location(-1, 0.0)
 
 
 # ---------- 공통 부품 ----------
@@ -196,9 +234,23 @@ func _label(parent: Control, text: String, size: int, color: Color = Color.WHITE
 	return l
 
 
+func _center_label(root: Control, size: int, from_bottom: int) -> Label:
+	var l := Label.new()
+	l.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, from_bottom)
+	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	l.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	l.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.8))
+	l.add_theme_constant_override("outline_size", 6)
+	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(l)
+	return l
+
+
 func _bar(parent: Control, color: Color) -> ProgressBar:
 	var b := ProgressBar.new()
-	b.custom_minimum_size = Vector2(240, 12)
+	b.custom_minimum_size = Vector2(250, 12)
 	b.show_percentage = false
 	b.max_value = 1.0
 	b.step = 0.0
@@ -243,7 +295,7 @@ func _overlay(root: Control, width: float) -> Array:
 # ---------- 일시정지(설정) ----------
 
 func _build_pause(root: Control) -> void:
-	var made := _overlay(root, 560)
+	var made := _overlay(root, 580)
 	_pause = made[0]
 	var v: VBoxContainer = made[1]
 	var title := _label(v, "눈 치우는 게임", 40, Color("eef2f7"))
@@ -258,23 +310,23 @@ func _build_pause(root: Control) -> void:
 	v.add_child(HSeparator.new())
 
 	_label(v, "설정", 20, C_HEAD)
-	var grid := GridContainer.new()
-	grid.columns = 3
-	grid.add_theme_constant_override("h_separation", 14)
-	grid.add_theme_constant_override("v_separation", 8)
-	v.add_child(grid)
-	_slider_row(grid, "전체 음량", "master", 0.0, 1.0, 0.05, func(x: float) -> String: return "%d%%" % int(round(x * 100.0)))
-	_slider_row(grid, "효과음", "sfx", 0.0, 1.0, 0.05, func(x: float) -> String: return "%d%%" % int(round(x * 100.0)))
-	_slider_row(grid, "마우스 감도", "sensitivity", 0.3, 2.0, 0.1, func(x: float) -> String: return "×%.1f" % x)
-	_label(grid, "화면 흔들림", 16)
+	var grid_c := GridContainer.new()
+	grid_c.columns = 3
+	grid_c.add_theme_constant_override("h_separation", 14)
+	grid_c.add_theme_constant_override("v_separation", 8)
+	v.add_child(grid_c)
+	_slider_row(grid_c, "전체 음량", "master", 0.0, 1.0, 0.05, func(x: float) -> String: return "%d%%" % int(round(x * 100.0)))
+	_slider_row(grid_c, "효과음", "sfx", 0.0, 1.0, 0.05, func(x: float) -> String: return "%d%%" % int(round(x * 100.0)))
+	_slider_row(grid_c, "마우스 감도", "sensitivity", 0.3, 2.0, 0.1, func(x: float) -> String: return "×%.1f" % x)
+	_label(grid_c, "화면 흔들림", 16)
 	var shake := CheckButton.new()
 	shake.button_pressed = bool(Game.settings.shake)
 	shake.toggled.connect(func(on: bool) -> void: Game.set_setting("shake", on))
-	grid.add_child(shake)
-	_label(grid, "", 16)
+	grid_c.add_child(shake)
+	_label(grid_c, "", 16)
 
 	v.add_child(HSeparator.new())
-	var help := _label(v, "WASD 이동 · 마우스 시점 · 클릭: 눈 담기\n도로 양 끝 너머(건물 양옆)를 보고 클릭: 버리기\n생활관 앞 보급관을 보고 클릭: 보급(상점)\nEsc: 일시정지, 다시 Esc: 계속", 15, C_MUTED)
+	var help := _label(v, "WASD 이동 · 마우스 시점 · 휠: 도구 바꾸기\n클릭: 눈 담기 · 말뚝 너머를 보고 클릭: 버리기\n표지판을 보고 클릭: 그쪽 구역 넓히기(코인)\n보급관 같은 NPC를 보고 클릭: 보급(상점)\nEsc: 일시정지, 다시 Esc: 계속", 15, C_MUTED)
 	help.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_reset_btn = Button.new()
 	_reset_btn.flat = true
@@ -283,8 +335,8 @@ func _build_pause(root: Control) -> void:
 	v.add_child(_reset_btn)
 
 
-func _slider_row(grid: GridContainer, title: String, key: String, lo: float, hi: float, step: float, fmt: Callable) -> void:
-	_label(grid, title, 16)
+func _slider_row(grid_c: GridContainer, title: String, key: String, lo: float, hi: float, step: float, fmt: Callable) -> void:
+	_label(grid_c, title, 16)
 	var s := HSlider.new()
 	s.min_value = lo
 	s.max_value = hi
@@ -292,8 +344,8 @@ func _slider_row(grid: GridContainer, title: String, key: String, lo: float, hi:
 	s.value = float(Game.settings[key])
 	s.custom_minimum_size = Vector2(260, 24)
 	s.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	grid.add_child(s)
-	var val := _label(grid, fmt.call(s.value), 16, C_MUTED)
+	grid_c.add_child(s)
+	var val := _label(grid_c, fmt.call(s.value), 16, C_MUTED)
 	val.custom_minimum_size = Vector2(56, 0)
 	s.value_changed.connect(func(x: float) -> void:
 		val.text = fmt.call(x)
@@ -308,7 +360,7 @@ func show_menu(first: bool) -> void:
 	_reset_armed = false
 	_reset_btn.text = "처음부터 다시"
 	_resume_btn.text = "시작" if first else "계속"
-	_pause_sub.text = "군대 제설 증분 게임 · 프로토타입" if first else "일시정지"
+	_pause_sub.text = "군대 제설 · 직접 넓혀 가는 부대 · 프로토타입" if first else "일시정지"
 
 
 func _on_reset() -> void:
@@ -319,30 +371,26 @@ func _on_reset() -> void:
 	reset_requested.emit()
 
 
-# ---------- 상점(보급관) ----------
+# ---------- 상점(NPC) ----------
 
 func _build_shop(root: Control) -> void:
-	var made := _overlay(root, 880)
+	var made := _overlay(root, 900)
 	_shop = made[0]
 	var v: VBoxContainer = made[1]
 	var head := HBoxContainer.new()
 	v.add_child(head)
-	_shop_title = _label(head, "보급관", 28)
+	_shop_title = _label(head, "", 28)
 	_shop_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_shop_coins = _label(head, "", 22, C_GOLD)
-	_label(v, "\"필요한 거 있나? 코인만 가져와라.\"", 16, C_MUTED)
+	_shop_line = _label(v, "", 16, C_MUTED)
 	_shop_income = _label(v, "", 15, C_MUTED)
-	_next_btn = Button.new()
-	_next_btn.add_theme_font_size_override("font_size", 20)
-	_next_btn.custom_minimum_size = Vector2(0, 46)
-	_next_btn.pressed.connect(func() -> void: next_zone_requested.emit())
-	v.add_child(_next_btn)
 	v.add_child(HSeparator.new())
 	var cols := HBoxContainer.new()
 	cols.add_theme_constant_override("separation", 28)
 	v.add_child(cols)
 	_tool_box = _shop_column(cols, "도구")
 	_perk_box = _shop_column(cols, "부가 능력")
+	_perk_col = _perk_box.get_parent() as VBoxContainer
 	v.add_child(HSeparator.new())
 	var close := Button.new()
 	close.text = "닫기 (Esc)"
@@ -364,12 +412,14 @@ func _shop_column(parent: Control, title: String) -> VBoxContainer:
 	return box
 
 
-func show_shop(npc_name: String) -> void:
+func show_shop(npc: Dictionary) -> void:
 	_pause.visible = false
 	_ending.visible = false
 	menu_visible = true
 	_shop.visible = true
-	_shop_title.text = npc_name
+	_shop_npc = npc
+	_shop_title.text = str(npc.name)
+	_shop_line.text = str(SHOP_LINES.get(str(npc.id), ""))
 	_refresh_shop()
 
 
@@ -378,6 +428,55 @@ func hide_menu() -> void:
 	_pause.visible = false
 	_shop.visible = false
 	_ending.visible = false
+
+
+func _refresh_shop() -> void:
+	if _tool_box == null or _shop_npc.is_empty():
+		return
+	_shop_coins.text = "코인 %d" % int(Game.coins)
+	var inc := Game.income_per_min()
+	_shop_income.text = "후임들이 개통한 구역을 맡는 중: +%d 코인/분" % int(inc)
+	_shop_income.visible = inc > 0.0
+	for box in [_tool_box, _perk_box]:
+		for c in box.get_children():
+			c.queue_free()
+	var has_perk := false
+	for u in Game.items_for(str(_shop_npc.id)):
+		var id: String = u.id
+		var is_perk := str(u.get("kind", "tool")) == "perk"
+		has_perk = has_perk or is_perk
+		var row := HBoxContainer.new()
+		(_perk_box if is_perk else _tool_box).add_child(row)
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(info)
+		var lv := Game.level(id)
+		var max_lv: int = (u.prices as Array).size()
+		var name_text: String = u.name
+		if max_lv > 1:
+			name_text += "  Lv.%d/%d" % [lv, max_lv]
+		_label(info, name_text, 18)
+		_label(info, str(u.desc), 14, C_MUTED)
+		var b := Button.new()
+		b.custom_minimum_size = Vector2(120, 40)
+		var p := Game.price(id)
+		if p < 0:
+			b.text = "완료"
+			b.disabled = true
+		elif not Game.requirement_ok(id):
+			b.text = "필요: %s" % str(Game.balance.tools[str(u.requires)].name)
+			b.disabled = true
+		else:
+			b.text = "%d 코인" % p
+			b.disabled = not Game.can_buy(id)
+		b.pressed.connect(func() -> void:
+			if Game.buy(id):
+				var main := get_parent()
+				if main.has_method("on_bought"):
+					main.on_bought(id)
+				_refresh_shop())
+		row.add_child(b)
+	_perk_col.visible = has_perk
 
 
 # ---------- 전역(엔딩) ----------
@@ -441,50 +540,6 @@ func _thousands(n: int) -> String:
 	return s + out
 
 
-func _refresh_shop() -> void:
-	if _tool_box == null:
-		return
-	_shop_coins.text = "코인 %d" % int(Game.coins)
-	var inc := Game.income_per_min()
-	_shop_income.text = "후임들이 개통한 구역을 맡는 중: +%d 코인/분" % int(inc) if inc > 0.0 else ""
-	_shop_income.visible = inc > 0.0
-	_next_btn.visible = Game.is_cleared() and Game.has_next_zone()
-	_next_btn.text = "다음 구역으로 이동: %s  →" % Game.next_zone_name()
-	for box in [_tool_box, _perk_box]:
-		for c in box.get_children():
-			c.queue_free()
-	for u in Game.visible_upgrades():
-		var id: String = u.id
-		var row := HBoxContainer.new()
-		(_perk_box if u.get("kind", "tool") == "perk" else _tool_box).add_child(row)
-		var info := VBoxContainer.new()
-		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(info)
-		var lv := Game.level(id)
-		var max_lv: int = (u.prices as Array).size()
-		var name_text: String = u.name
-		if max_lv > 1:
-			name_text += "  Lv.%d/%d" % [lv, max_lv]
-		_label(info, name_text, 18)
-		_label(info, str(u.desc), 14, C_MUTED)
-		var b := Button.new()
-		b.custom_minimum_size = Vector2(110, 40)
-		var p := Game.price(id)
-		if p < 0:
-			b.text = "완료"
-			b.disabled = true
-		else:
-			b.text = "%d 코인" % p
-			b.disabled = not Game.can_buy(id)
-		b.pressed.connect(func() -> void:
-			if Game.buy(id):
-				var main := get_parent()
-				if main.has_method("on_bought"):
-					main.on_bought(id)
-				_refresh_shop())
-		row.add_child(b)
-
-
 # ---------- 매 프레임 · 입력 ----------
 
 func _process(_delta: float) -> void:
@@ -504,7 +559,7 @@ func _process(_delta: float) -> void:
 
 
 func show_dev_help(text: String) -> void:
-	_dev_help.text = text.replace("  ", "\n").replace("개발용 키\n", "개발용 키\n")
+	_dev_help.text = text.replace("  ", "\n")
 	_dev_help.visible = true
 
 
@@ -528,17 +583,46 @@ func _on_coins(c: int) -> void:
 		_refresh_shop()
 
 
-func _on_carried(_c: float, _capacity: float) -> void:
+func _on_upgrades() -> void:
+	_refresh_tool()
+	if _shop != null and _shop.visible:
+		_refresh_shop()
+
+
+func _refresh_tool() -> void:
 	_tool_label.text = "도구: " + str(Game.balance.tools[Game.tool_id()].name)
 	_rank_label.text = "계급: " + Game.rank()
+	for c in _toolbar_box.get_children():
+		c.queue_free()
+	var owned := Game.owned_tools()
+	_toolbar.visible = owned.size() > 1
+	for t in owned:
+		var on: bool = t == Game.tool_id()
+		_label(_toolbar_box, ("[ %s ]" if on else "%s") % str(Game.balance.tools[t].name), 16, C_GOLD if on else C_MUTED)
+	if owned.size() > 1:
+		_label(_toolbar_box, "휠: 바꾸기", 13, C_MUTED)
 
 
-func _on_progress(ratio: float) -> void:
-	var shown := clampf(ratio / _goal, 0.0, 1.0)
-	_progress_bar.value = shown
-	_progress_label.text = "치운 정도 %d%%  (목표 100%%)" % int(floor(shown * 100.0))
-	if Game.is_cleared():
-		_progress_label.text += "  · 개통 완료"
+## main이 0.5초마다: 지금 서 있는 구역과 그 구역 치운 정도.
+func set_location(p: int, ratio: float) -> void:
+	var overall := Game.cleared_fraction()
+	_overall_label.text = "부대 전체 개통 %d%% · 넓힌 구역 %d/%d" % [int(floor(overall * 100.0)), Game.opened.size(), Game.plot_defs().size()]
+	if grid == null or p < 0:
+		_loc_label.text = "부대 밖"
+		_plot_label.text = ""
+		_plot_bar.value = 0.0
+		return
+	var info: Dictionary = grid.plots[p]
+	_loc_label.text = str(info.name)
+	var goal := float(Game.world().clear_ratio)
+	var shown := clampf(ratio / goal, 0.0, 1.0)
+	_plot_bar.value = shown
+	if Game.is_cleared(str(info.id)):
+		_plot_label.text = "개통 완료 · 후임들이 맡는 중"
+	elif not grid.is_open(p):
+		_plot_label.text = "아직 안 넓힌 구역"
+	else:
+		_plot_label.text = "치운 정도 %d%%  (목표 100%%)" % int(floor(shown * 100.0))
 
 
 func show_radio(text: String) -> void:
@@ -551,6 +635,17 @@ func show_radio(text: String) -> void:
 	_radio_tween.tween_property(_radio_panel, "modulate:a", 0.0, 0.8)
 
 
+## 짧은 알림(새 구역, 코인 모자람 등).
+func toast(text: String) -> void:
+	_toast.text = text
+	if _toast_tween:
+		_toast_tween.kill()
+	_toast_tween = create_tween()
+	_toast_tween.tween_property(_toast, "modulate:a", 1.0, 0.15)
+	_toast_tween.tween_interval(2.2)
+	_toast_tween.tween_property(_toast, "modulate:a", 0.0, 0.6)
+
+
 ## 추위로 굳는 동안 화면이 하얗게 언다.
 func frost(duration: float) -> void:
 	if _frost_tween:
@@ -561,15 +656,27 @@ func frost(duration: float) -> void:
 	_frost_tween.tween_property(_frost, "color:a", 0.0, 0.35)
 
 
-func _on_cleared(bonus: int) -> void:
+func _show_banner(title: String, sub: String) -> void:
+	_banner_title.text = title
+	_banner_sub.text = sub
+	if _banner_tween:
+		_banner_tween.kill()
+	_banner_tween = create_tween()
+	_banner_tween.tween_property(_banner, "modulate:a", 1.0, 0.3)
+	_banner_tween.tween_interval(4.5)
+	_banner_tween.tween_property(_banner, "modulate:a", 0.0, 1.0)
+
+
+func _on_plot_cleared(id: String, bonus: int) -> void:
+	var p := Game.plot_def(id)
 	_rank_label.text = "계급: " + Game.rank()
-	if bool(Game.zone().get("final", false)):
-		_banner_title.text = "전역!"
-		_banner_sub.text = "부대 전체 제설 완료"
+	if Game.all_cleared():
+		_show_banner("전역!", "부대 전체 제설 완료")
 	else:
-		_banner_title.text = "%s 개통!" % str(Game.zone().name)
-		_banner_sub.text = "+%d 코인 · 진급: %s\n다음 구역(%s)은 %s에게 가면 보내준다" % [bonus, Game.rank(), Game.next_zone_name(), str(Game.zone().shop_npc.name)]
-	var t := create_tween()
-	t.tween_property(_banner, "modulate:a", 1.0, 0.3)
-	t.tween_interval(5.0)
-	t.tween_property(_banner, "modulate:a", 0.0, 1.0)
+		_show_banner("%s 개통!" % str(p.get("name", id)), "+%d 코인 · 이제 후임들이 맡는다" % bonus)
+
+
+func _on_rank(r: String) -> void:
+	_rank_label.text = "계급: " + r
+	if r != "전역":
+		_banner_sub.text += "\n진급: " + r

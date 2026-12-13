@@ -6,6 +6,7 @@ GODOT=${GODOT:-$HOME/tools/godot/4.7.2/Godot_v4.7.2-stable_linux.x86_64}
 cd "$(dirname "$0")/.."
 python3 tools/check_glyphs.py
 rm -rf build/web && mkdir -p build/web
+touch build/.gdignore  # build/ 안(e2e용 node_modules 등)을 Godot이 게임 파일로 넣지 않게
 "$GODOT" --headless --import >/dev/null 2>&1 || true
 "$GODOT" --headless --export-release "Web" build/web/index.html
 ls -la build/web

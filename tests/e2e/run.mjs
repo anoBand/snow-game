@@ -51,25 +51,22 @@ browser.newContext = async (o) => { const c = await origNewContext(o); await c.a
 const only = process.argv[4]; // 이름 일부(예: zone3)만 돌리기
 const scenes = [
   ['', 'menu', 'Godot Engine v', 2500],
-  ['?zone=0&demo', 'zone1-barracks', 'DEMO_DONE', 800],
-  ['?zone=1&demo', 'zone2-parade', 'DEMO_DONE', 800],
-  ['?zone=2&demo', 'zone3-entry', 'DEMO_DONE', 800],
-  ['?zone=3&demo', 'zone4-runway', 'DEMO_DONE', 300],
-  ['?zone=4&demo', 'zone5-highway', 'DEMO_DONE', 300],
-  ['?zone=5&demo', 'zone6-base', 'DEMO_DONE', 300],
+  ['?demo=carry', 'demo-carry', 'DEMO_DONE', 800],
+  ['?demo=push', 'demo-push', 'DEMO_DONE', 800],
+  ['?demo=blow', 'demo-blow', 'DEMO_DONE', 300],
+  ['?demo=plow', 'demo-plow', 'DEMO_DONE', 300],
+  ['?demo=melt', 'demo-melt', 'DEMO_DONE', 300],
+  ['?talk', 'talk', 'TALK_READY', 600],
+  ['?expand', 'expand', 'EXPANDED', 2500],
+  ['?shop', 'shop', 'WORLD_READY', 3000],
   ['?storm', 'storm', 'SHIVER', 400],
-  ['?zone=3&shop', 'shop', 'Godot Engine v', 3000],
-  ['?zone=5&ending', 'ending', 'Godot Engine v', 4500],
-  // 개발용 단축키: 2(코인 +1만) → 3(개통) → 4(다음 구역, 다시 불러옴) → 5(다음 도구)
-  ['?autostart&dev', 'devkeys', 'ZONE_READY', 1500, async (page) => {
+  ['?overview', 'overview', 'OVERVIEW_READY', 500],
+  ['?ending', 'ending', 'WORLD_READY', 4500],
+  // 개발용 단축키: 2(코인 +1만) → 4(붙은 구역 모두 열기) → 5(다음 도구)
+  ['?autostart&dev', 'devkeys', 'WORLD_READY', 1500, async (page) => {
     await page.focus('canvas');
-    for (const k of ['Digit2', 'Digit3']) { await page.keyboard.press(k); await page.waitForTimeout(700); }
-    await page.keyboard.press('Digit4');
-    await page.waitForFunction(() => (window.__seen.match(/ZONE_READY/g) || []).length >= 2, null, { timeout: 60000 });
-    await page.waitForTimeout(2000);
-    await page.focus('canvas');
-    await page.keyboard.press('Digit5');
-    await page.waitForTimeout(1500);
+    for (const k of ['Digit2', 'Digit4', 'Digit5']) { await page.keyboard.press(k); await page.waitForTimeout(900); }
+    await page.waitForTimeout(1200);
   }],
 ];
 for (const [q, name, until, extra, act] of scenes) {

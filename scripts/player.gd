@@ -1,21 +1,22 @@
 class_name Player
 extends CharacterBody3D
 ## 1인칭 플레이어. 도구 모드(Game.tool_mode())에 따라 조작이 바뀐다.
-##   carry(맨손 · 양동이): 클릭 한 번에 담기, 적재 구역을 보고 클릭하면 버리기
-##   push(넉가래): 누른 채 걸으면 날이 지나간 자리의 눈이 모이고, 날이 적재 구역에 들어가면 버려진다
+##   carry(맨손 · 양동이): 클릭 한 번에 담기, 말뚝 너머(버리는 곳)를 보고 클릭하면 버리기
+##   push(넉가래): 누른 채 걸으면 날이 지나간 자리의 눈이 모이고, 날이 버리는 곳에 들어가면 버려진다
 ##   blow(비행기 엔진): 누르는 동안 바라보는 쪽 부채꼴로 바람, 열이 차면 과열
-##   plow(제설차): W/S · A/D로 운전, 누르고 있으면 날이 내려가 가까운 갓길 쪽으로 뿌린다
+##   plow(제설차): W/S · A/D로 운전, 누르고 있으면 날이 내려가 가까운 버리는 곳(말뚝 너머) 쪽으로 뿌린다
 ##   melt(인공 태양): 조준한 곳에 태양이 떠서 녹인다, 에너지가 떨어지면 충전
-## 보급관(NPC)을 보고 클릭하면 상점.
+## 판매 NPC를 보고 클릭하면 상점, 넓히기 표지판을 보고 클릭하면 그 구역을 연다. 마우스 휠로 도구를 바꾼다.
 
 signal menu_requested
-signal shop_requested
+signal shop_requested(npc_id: String)
+signal expand_requested(plot_id: String)
 
 var grid: SnowGrid
 var field: SnowField
 var sfx: Sfx
-var npcs: Array = [] ## [{node, base, name}] (main이 넣어 줌)
-var dump_sides: Array = [] ## 이 구역의 적재 구역 방향(제설차가 뿌릴 쪽)
+var npcs: Array = [] ## [{id, node, base, name}] (main이 넣어 줌)
+var frontier: Frontier ## 넓히기 표지판 목록(main이 넣어 줌)
 
 var camera: Camera3D
 var view: ViewModel
@@ -60,6 +61,7 @@ var _push_sound_t := 0.0
 var _plow_acc_l := 0.0
 var _plow_acc_pos := Vector2.ZERO
 var _plow_acc_n := 0
+var _blocked_t := 0.0 ## 깊은 눈더미에 막혔다는 안내를 잠깐 보여 준다
 
 const GRAVITY := 12.0
 const ACT_STEP := 0.1 ## 바람 · 녹이기를 계산하는 간격(초)
@@ -132,6 +134,7 @@ func _ready() -> void:
 	_plow.add_child(_plow_fx)
 
 	Game.upgrades_changed.connect(_apply_mode)
+	Game.tool_changed.connect(func(_t: String) -> void: _apply_mode())
 	Game.carried_changed.connect(func(c: float, capacity: float) -> void:
 		var r := c / capacity if capacity > 0.0 else 0.0
 		view.set_fill(r)
@@ -210,6 +213,9 @@ func _unhandled_input(event: InputEvent) -> void:
 				yaw -= event.relative.x * sens
 			pitch = clampf(pitch - event.relative.y * sens, -1.45, 1.45)
 			_apply_look()
+	elif event is InputEventMouseButton and event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			Game.cycle_tool(-1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1)
 	elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
 			# 웹에서는 Esc로 계속한 뒤 첫 클릭에 마우스를 다시 잡는다
@@ -229,7 +235,20 @@ func _held() -> bool:
 	if debug_hold:
 		return true
 	return Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT) \
-		and not aim.has("npc")
+		and not _interacting()
+
+
+## 보급관이나 표지판을 보고 있는지.
+func _interacting() -> bool:
+	return aim.has("npc") or aim.has("sign")
+
+
+## (x, z)의 눈이 너무 깊어 걸어 들어갈 수 없는지(지금 선 곳보다 높을 때만).
+func _too_deep(x: float, z: float) -> bool:
+	if not grid.contains(x, z):
+		return false
+	var h := grid.height_at(x, z)
+	return h > float(Game.balance.player.deep_block) and h > grid.height_at(position.x, position.z) + 0.05
 
 
 func forward_xz() -> Vector2:
@@ -264,6 +283,14 @@ func _physics_process(delta: float) -> void:
 		speed *= 1.0 - clampf(grid.height_at(position.x, position.z) / 0.4, 0.0, 1.0) * 0.3
 	velocity.x = dir.x * speed
 	velocity.z = dir.z * speed
+	# 깊은 눈더미(버린 눈이 쌓였던 곳)는 걸어서 못 들어간다 → 먼저 퍼내야 한다
+	if dir.length() > 0.001:
+		if absf(dir.x) > 0.01 and _too_deep(position.x + signf(dir.x) * 0.45, position.z):
+			velocity.x = 0.0
+			_blocked_t = 1.0
+		if absf(dir.z) > 0.01 and _too_deep(position.x, position.z + signf(dir.z) * 0.45):
+			velocity.z = 0.0
+			_blocked_t = 1.0
 	if is_on_floor():
 		velocity.y = -0.1
 	else:
@@ -306,6 +333,7 @@ func _drive(delta: float) -> void:
 
 func _process(delta: float) -> void:
 	_cool = maxf(0.0, _cool - delta)
+	_blocked_t = maxf(0.0, _blocked_t - delta)
 	_bank_t += delta
 	if _bank_l > 0.0 and _bank_t > 0.5:
 		Game.earn(_bank_l, _bank_pos, false)
@@ -338,8 +366,7 @@ func _process(delta: float) -> void:
 			gauge_text = "넉가래 앞 눈 %d / %d L" % [int(round(Game.carried_l)), int(round(cap))]
 			gauge_value = Game.carried_l / cap if cap > 0.0 else 0.0
 			gauge_alert = full
-			if not aim.has("npc"):
-				hint = "꽉 찼다 → 적재 구역까지 밀어 넣기" if full else "누른 채 밀기 → 말뚝 너머 적재 구역까지"
+			hint = "꽉 찼다 → 말뚝 너머까지 밀어 넣기" if full else "누른 채 밀기 → 말뚝 너머로 밀어 넣기"
 		"blow":
 			_marker.visible = false
 			_blow(delta, st)
@@ -348,13 +375,22 @@ func _process(delta: float) -> void:
 			gauge_text = "속도 %d km/h" % int(absf(_speed) * 3.6)
 			gauge_value = absf(_speed) / float(st.max_speed)
 			gauge_alert = false
-			if not aim.has("npc"):
-				hint = "W/S 가속 · 후진, A/D 핸들 · 누르고 있으면 날 내림 (눈은 가까운 갓길 쪽으로)"
+			hint = "W/S 가속 · 후진, A/D 핸들 · 누르고 있으면 날 내림 (눈은 가까운 말뚝 너머로)"
 		"melt":
 			_melt(delta, st)
+	if _blocked_t > 0.0 and mode != "plow":
+		hint = "눈더미가 너무 깊다 → 먼저 퍼내기"
 	if aim.has("npc"):
 		_marker.visible = false
 		hint = "클릭: %s (보급)" % aim.npc.name
+		view.set_activity(0.0, _energy)
+	elif aim.has("sign"):
+		_marker.visible = false
+		var price := Game.expand_price(str(aim.sign.id))
+		if Game.coins >= price:
+			hint = "클릭: '%s' 넓히기 · %d 코인" % [aim.sign.name, price]
+		else:
+			hint = "'%s' 넓히기 · %d 코인 (모자람)" % [aim.sign.name, price]
 		view.set_activity(0.0, _energy)
 
 
@@ -377,12 +413,24 @@ func _update_aim(st: Dictionary) -> void:
 			aim["far"] = dist > limit
 	elif mode == "melt":
 		aim = grid.raycast(origin, fwd, float(st.reach))
-	# 보급관을 보고 있으면(눈보다 가까우면) 상호작용이 우선
+	# 보급관 · 표지판을 보고 있으면(눈보다 가까우면) 상호작용이 우선
+	var reach := float(Game.balance.player.talk_reach)
+	var best := INF
+	var pick := {}
 	for n in npcs:
-		var t := Interact.ray_hits_npc(origin, fwd, n.base, 0.4, 1.9, float(Game.balance.player.talk_reach))
-		if t >= 0.0 and (not aim.get("hit", false) or t < (aim.pos as Vector3).distance_to(origin)):
-			aim = {"npc": n}
-			break
+		var t := Interact.ray_hits_npc(origin, fwd, n.base, 0.4, 1.9, reach)
+		if t >= 0.0 and t < best:
+			best = t
+			pick = {"npc": n}
+	if frontier != null:
+		for sg in frontier.signs:
+			var board: Vector3 = sg.base + Vector3(0, Frontier.SIGN_BOARD_Y, 0)
+			var t := Interact.ray_hits_npc(origin, fwd, board, Frontier.SIGN_RADIUS, Frontier.SIGN_HEIGHT, reach)
+			if t >= 0.0 and t < best:
+				best = t
+				pick = {"sign": sg}
+	if not pick.is_empty() and (not aim.get("hit", false) or best < (aim.pos as Vector3).distance_to(origin)):
+		aim = pick
 
 
 func _update_marker_carry(st: Dictionary) -> void:
@@ -403,7 +451,7 @@ func _update_marker_carry(st: Dictionary) -> void:
 		hint = "클릭: 버리기" if Game.carried_l > 0.0 else ""
 	elif full:
 		_marker_mat.albedo_color = C_AIM_FULL
-		hint = "가득 찼다 → 말뚝 너머 적재 구역을 보고 클릭해서 버리기"
+		hint = "가득 찼다 → 말뚝 너머를 보고 클릭해서 버리기"
 	else:
 		_marker_mat.albedo_color = C_AIM_SCOOP
 		hint = "클릭: 눈 담기"
@@ -411,11 +459,15 @@ func _update_marker_carry(st: Dictionary) -> void:
 	_marker.scale = Vector3(r, 0.4, r)
 
 
-## 클릭 한 번: 보급관이면 상점, 담기 모드면 담기 / 버리기.
+## 클릭 한 번: 보급관이면 상점, 표지판이면 넓히기, 담기 모드면 담기 / 버리기.
 func primary(held: bool) -> void:
 	if aim.has("npc"):
 		if not held:
-			shop_requested.emit()
+			shop_requested.emit(str(aim.npc.id))
+		return
+	if aim.has("sign"):
+		if not held:
+			expand_requested.emit(str(aim.sign.id))
 		return
 	if mode != "carry" or _cool > 0.0:
 		return
@@ -476,7 +528,7 @@ func _push(delta: float) -> void:
 		_prev_blade = Vector2.INF
 		return
 	_push_sound_t -= delta
-	# 날이 적재 구역에 들어가면 모은 눈을 거기에 버린다
+	# 날이 버리는 곳(말뚝 너머)에 들어가면 모은 눈을 거기에 버린다
 	var front := blade + f * 0.2
 	if grid.contains(front.x, front.y) and grid.is_dump(front.x, front.y):
 		if Game.carried_l > 0.5:
@@ -543,8 +595,7 @@ func _blow(delta: float, st: Dictionary) -> void:
 	gauge_text = "과열! 식는 중" if _overheated else "엔진 열 %d%%" % int(_heat * 100.0)
 	gauge_value = _heat
 	gauge_alert = _overheated or _heat > 0.8
-	if not aim.has("npc"):
-		hint = "과열! 식을 때까지 기다리기" if _overheated else "누르고 있으면 바람 → 말뚝 너머 적재 구역 쪽으로 날리기"
+	hint = "과열! 식을 때까지 기다리기" if _overheated else "누르고 있으면 바람 → 말뚝 너머 쪽으로 날리기"
 
 
 # ---------- 제설차 ----------
@@ -554,7 +605,7 @@ func _plow_work(delta: float, st: Dictionary) -> void:
 	_plow.set_blade_down(held)
 	var f := forward_xz()
 	var right := Vector2(cos(yaw), -sin(yaw)) ## 몸 기준 오른쪽(+x 로컬)
-	var want := grid.nearest_dump_dir(position.x, position.z, dump_sides)
+	var want := grid.nearest_dump_dir(position.x, position.z)
 	var side := 1.0 if right.dot(want) >= 0.0 else -1.0
 	_plow.set_cast_side(side)
 	var width: float = float(st.blade_width)
@@ -577,7 +628,7 @@ func _plow_work(delta: float, st: Dictionary) -> void:
 		_prev_blade = blade
 	else:
 		_prev_blade = Vector2.INF
-	# 0.1초마다 뿌린 눈을 한꺼번에 쌓는다(적재 구역이면 코인, 도로면 눈 둑)
+	# 0.1초마다 뿌린 눈을 한꺼번에 쌓는다(버리는 곳이면 코인, 열린 구역이면 눈 둑)
 	_act_t += delta
 	if _act_t >= ACT_STEP and _plow_acc_n > 0:
 		var lp := _plow_acc_pos / _plow_acc_n
@@ -637,8 +688,7 @@ func _melt(delta: float, st: Dictionary) -> void:
 	gauge_text = "충전 중..." if _depleted else "태양 에너지 %d%%" % int(_energy * 100.0)
 	gauge_value = _energy
 	gauge_alert = _depleted or _energy < 0.2
-	if not aim.has("npc"):
-		hint = "충전될 때까지 기다리기" if _depleted else ("녹일 곳을 보고 누르고 있기" if target_ok else "")
+	hint = "충전될 때까지 기다리기" if _depleted else ("녹일 곳을 보고 누르고 있기" if target_ok else "")
 
 
 ## 바람 · 제설차 · 태양은 조금씩 자주 버리므로 모아서 0.5초마다 코인.

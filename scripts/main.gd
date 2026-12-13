@@ -1,9 +1,10 @@
 extends Node3D
-## 메인: 지금 구역(Game.zone())을 만들고, 눈 내림 · 폭설 경보(패널티) · 진행 판정 · 후임 수입 ·
-## 다음 구역 이동 · 전역 엔딩 · 저장 · 메뉴를 돌린다.
+## 메인: 부대 지도 하나를 만들고 눈 내림 · 폭설 경보(패널티) · 구역 넓히기 · 개통 · 후임 ·
+## 전역 엔딩 · 저장 · 메뉴를 돌린다. 구역은 플레이어가 표지판에서 골라 넓힌다(정해진 순서 없음).
 
 var grid: SnowGrid
 var field: SnowField
+var frontier: Frontier
 var player: Player
 var hud: Hud
 var sfx: Sfx
@@ -21,13 +22,25 @@ var _was_captured := false
 var _font: Font
 var _rng := RandomNumberGenerator.new()
 var _npcs: Array = []
+var _snow_idx := PackedInt32Array() ## 눈이 내리는 꼭짓점(열렸고 아직 개통 안 한 구역)
+var _working: Array = [] ## 열렸고 아직 개통 안 한 구역 번호
+var _ratio: Dictionary = {} ## 구역 번호 → 치운 비율
+var _maintain_i := 0
+var _ending_queued := false
 var _debug_log := false ## 개발용 주소 옵션을 쓸 때만 콘솔에 진행을 찍는다(브라우저 확인용)
 var _query := ""
 var _dev := false ## 개발용 단축키(웹 에디터에서 실행한 디버그 빌드, 또는 주소에 ?dev)
 
 const AUTOSAVE_S := 15.0
-const ZONE_TOOL := ["hand", "bucket", "pusher", "jet", "plow", "sun"] ## 개발용: 구역별로 쥐여 줄 도구
-const DEV_HELP := "개발용 키  1: 코인 +1천  2: 코인 +1만  3: 지금 구역 개통  4: 다음 구역  5: 다음 도구  6: 폭설 시작/끝  7: 전역 화면  0: 이 안내 숨기기"
+const DEV_HELP := "개발용 키  1: 코인 +1천  2: 코인 +1만  3: 서 있는 구역 개통  4: 붙은 구역 모두 열기  5: 다음 도구  6: 폭설 시작/끝  7: 전역 화면  8: 지도 전부 열기  0: 이 안내 숨기기"
+## 개발용 데모(?demo=이름): 열어 둘 구역, 쥐여 줄 도구
+const DEMOS := {
+	"carry": {"open": [], "tool": "hand"},
+	"push": {"open": ["e1"], "tool": "pusher"},
+	"blow": {"open": ["rw3"], "tool": "jet"},
+	"plow": {"open": ["hw1", "hw2", "hw3"], "tool": "plow"},
+	"melt": {"open": ["g_c1"], "tool": "sun"},
+}
 
 
 func _ready() -> void:
@@ -35,24 +48,29 @@ func _ready() -> void:
 	_query = _web_query()
 	_debug_log = _query != ""
 	_dev = OS.is_debug_build() or _query.contains("dev")
-	_apply_debug_zone()
-	var b := Game.balance
-	var z := Game.zone()
+	_apply_debug_setup()
+	var w := Game.world()
 	_font = load(WorldBuilder.FONT_PATH)
 	_rng.randomize()
 
 	grid = SnowGrid.new()
-	grid.setup(z, b.pile)
-	if Game.saved_depths.size() == grid.depths.size():
-		grid.depths = Game.saved_depths
+	grid.setup_world(w, Game.balance.pile, Game.opened)
+	var saved := Game.load_depths(grid.depths.size())
+	if saved.size() == grid.depths.size():
+		grid.depths = saved
 
 	_build_environment()
-	var world := WorldBuilder.build(self, z)
-	_npcs = world.npcs
+	var built := WorldBuilder.build_world(self, w)
+	_npcs = built.npcs
 
 	field = SnowField.new()
 	field.grid = grid
 	add_child(field)
+
+	frontier = Frontier.new()
+	frontier.grid = grid
+	add_child(frontier)
+	frontier.refresh()
 
 	sfx = Sfx.new()
 	sfx.process_mode = Node.PROCESS_MODE_ALWAYS
@@ -63,20 +81,23 @@ func _ready() -> void:
 	player.field = field
 	player.sfx = sfx
 	player.npcs = _npcs
-	player.dump_sides = z.get("dump_sides", [])
-	var sp: Array = z.spawn
+	player.frontier = frontier
+	var sp: Array = w.spawn
 	player.load_state(Game.saved_player if not Game.saved_player.is_empty() else
 		{"x": float(sp[0]), "y": 0.05, "z": float(sp[1]), "yaw": deg_to_rad(float(sp[2])), "pitch": -0.2})
 	add_child(player)
 	player.menu_requested.connect(_open_menu.bind(false))
 	player.shop_requested.connect(_open_shop)
+	player.expand_requested.connect(_expand)
 
 	hud = Hud.new()
 	hud.player = player
+	hud.grid = grid
+	hud.frontier = frontier
+	hud.npcs = _npcs
 	add_child(hud)
 	hud.resume_requested.connect(_resume)
 	hud.reset_requested.connect(_reset)
-	hud.next_zone_requested.connect(_go_next_zone)
 
 	_snow_fx = _make_snow(500, 0.0, 0.05)
 	_storm_fx = _make_snow(900, 2.5, 0.06)
@@ -87,15 +108,18 @@ func _ready() -> void:
 	Game.coins_changed.connect(func(c: int) -> void:
 		if c >= _cheapest_price():
 			Game.say_once("shop_hint", "shop_hint"))
-	Game.zone_cleared.connect(_on_zone_cleared)
-	_storm_t = float(b.storm.first_s)
-	Game.progress_changed.emit(grid.clear_ratio())
+	Game.plot_cleared.connect(_on_plot_cleared)
+	_rebuild_working()
+	_storm_t = float(Game.balance.storm.first_s)
 	Game.carried_changed.emit(Game.carried_l, Game.capacity_l())
+	# 일시정지 상태로 시작하므로 위치 · 게이지를 한 번 채워 둔다
+	player._process(0.0)
+	hud.set_location(current_plot(), plot_ratio(current_plot()))
 	_open_menu(true)
 	if _dev:
 		hud.show_dev_help(DEV_HELP)
 	if _debug_log:
-		print("ZONE_READY %d coins=%d tool=%s" % [Game.zone_index, int(Game.coins), Game.tool_id()])
+		print("WORLD_READY opened=%d coins=%d tool=%s" % [Game.opened.size(), int(Game.coins), Game.tool_id()])
 	_start_debug()
 
 
@@ -105,47 +129,7 @@ func _web_query() -> String:
 	return ""
 
 
-## 개발용: ?zone=N 이면 그 구역에서 그 구역 도구를 들고 시작한다(저장은 덮어쓰지 않는 새 상태).
-func _apply_debug_zone() -> void:
-	var m := RegEx.create_from_string("zone=(\\d+)").search(_query)
-	if m == null:
-		return
-	var n := clampi(int(m.get_string(1)), 0, Game.zones().size() - 1)
-	Game.reset_game()
-	Game.zone_index = n
-	for i in range(n):
-		Game.cleared_zones.append(i)
-	for k in range(1, n + 1):
-		Game.levels[ZONE_TOOL[k]] = 1
-	Game.coins = 300.0
-	Game.flags["shop_hint"] = true
-
-
-func _start_debug() -> void:
-	var q := _query
-	if q.contains("storm"):
-		_storm_t = 1.0
-	if q.contains("autostart") or q.contains("demo") or q.contains("storm") or q.contains("talk") or q.contains("zone="):
-		_resume()
-	if q.contains("talk") and not _npcs.is_empty():
-		var base: Vector3 = _npcs[0].base
-		var to := Vector3((grid.road_x_min + grid.road_x_max) * 0.5, 0, (grid.road_z_min + grid.road_z_max) * 0.5) - base
-		to.y = 0
-		var stand := base + to.normalized() * 2.2
-		player.load_state({"x": stand.x, "y": 0.05, "z": stand.z, "yaw": atan2(to.x, to.z), "pitch": -0.05})
-		get_tree().create_timer(1.5).timeout.connect(func() -> void: print("TALK_READY " + player.hint))
-	if q.contains("shop"):
-		Game.coins = 260.0
-		Game.coins_changed.emit(int(Game.coins))
-		_open_shop()
-	if q.contains("ending"):
-		get_tree().create_timer(0.5).timeout.connect(_show_ending)
-	if q.contains("demo"):
-		_run_demo()
-
-
 func _build_environment() -> void:
-	var ext := maxf(grid.nx, grid.nz) * grid.cell * 0.5
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = Color("c4cdd7")
@@ -154,7 +138,7 @@ func _build_environment() -> void:
 	env.ambient_light_energy = 0.5
 	env.fog_enabled = true
 	env.fog_light_color = Color("c4cdd7")
-	env.fog_density = 0.012 * clampf(25.0 / maxf(ext, 1.0), 0.3, 1.0)
+	env.fog_density = 0.006
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -222,6 +206,93 @@ func _make_gust() -> CPUParticles3D:
 	return p
 
 
+# ---------- 구역 ----------
+
+## 열렸고 아직 개통 안 한 구역들 + 그 꼭짓점(눈이 내리는 곳)을 다시 모은다.
+func _rebuild_working() -> void:
+	_working = []
+	_snow_idx = PackedInt32Array()
+	var seen := PackedByteArray()
+	seen.resize(grid.depths.size())
+	for p in range(grid.plots.size()):
+		if grid.is_open(p) and not Game.is_cleared(str(grid.plots[p].id)):
+			_working.append(p)
+			for i in grid.plot_vertices(p):
+				if seen[i] == 0:
+					seen[i] = 1
+					_snow_idx.append(i)
+	_check_plots()
+
+
+func _check_plots() -> void:
+	var goal := float(Game.world().clear_ratio)
+	var done := []
+	for p in _working:
+		var r := grid.plot_clear_ratio(p)
+		_ratio[p] = r
+		if r >= goal:
+			done.append(p)
+	for p in done:
+		Game.clear_plot(str(grid.plots[p].id))
+
+
+func _on_plot_cleared(id: String, _bonus: int) -> void:
+	sfx.play("fanfare", 0.0)
+	var p := grid.plot_index(id)
+	_ratio[p] = 1.0
+	_working.erase(p)
+	_rebuild_working()
+	if Game.cleared_fraction() >= 0.5:
+		Game.say_once("half", "half")
+	_save()
+	if Game.all_cleared() and not _ending_queued:
+		_ending_queued = true
+		Game.finished = true
+		Game.say("final")
+		_save()
+		get_tree().create_timer(4.0).timeout.connect(_show_ending)
+
+
+## 표지판에서 넓히기.
+func _expand(id: String) -> void:
+	if not frontier.has_sign(id):
+		return
+	var price := Game.expand_price(id)
+	if Game.coins < price:
+		sfx.play("deny", 0.0, -4.0)
+		hud.toast("코인이 모자라다 (%d 코인 필요)" % price)
+		return
+	if Game.open_plot(id):
+		_after_open(id)
+
+
+func _after_open(id: String) -> void:
+	var p := grid.plot_index(id)
+	grid.set_open(p, true)
+	frontier.refresh()
+	_rebuild_working()
+	sfx.play("buy", 0.0)
+	hud.toast("새 구역: %s" % str(grid.plots[p].name))
+	if _debug_log:
+		print("EXPANDED " + id)
+	_save()
+
+
+## 플레이어가 서 있는 구역(번호, 없으면 -1).
+func current_plot() -> int:
+	return grid.plot_at(player.global_position.x, player.global_position.z)
+
+
+func plot_ratio(p: int) -> float:
+	if p < 0:
+		return 0.0
+	if Game.is_cleared(str(grid.plots[p].id)):
+		return 1.0
+	return float(_ratio.get(p, 0.0))
+
+
+# ---------- 매 프레임 ----------
+
 func _process(delta: float) -> void:
 	Game.play_time += delta
 	Game.add_income(delta)
@@ -233,22 +304,21 @@ func _process(delta: float) -> void:
 		_open_menu(false)
 		return
 
-	var sf: Dictionary = Game.zone().snowfall
+	var sf: Dictionary = Game.world().snowfall
 	var rate := float(sf.rate_m_per_min) / 60.0
 	if _storm_left > 0.0:
 		rate *= float(sf.storm_multiplier)
 
 	_tick += delta
 	if _tick >= 0.5:
-		var ratio := grid.snowfall(rate * _tick)
-		field.mark_dirty()
+		grid.snowfall_on(_snow_idx, rate * _tick)
+		for p in _working:
+			grid.mark_plot_dirty(p)
+		_check_plots()
+		_maintain(_tick)
 		_tick = 0.0
-		Game.progress_changed.emit(ratio)
-		var goal := float(Game.zone().clear_ratio)
-		if ratio >= 0.5 * goal:
-			Game.say_once("half_%d" % Game.zone_index, "half")
-		if ratio >= goal:
-			Game.clear_zone()
+		var cp := current_plot()
+		hud.set_location(cp, plot_ratio(cp))
 
 	_update_storm(delta, sf)
 	_face_player()
@@ -262,7 +332,19 @@ func _process(delta: float) -> void:
 		_save()
 
 
-## 폭설 경보: 눈이 많이 내리고, 추위로 몸이 굳고(제설차 안은 빼고), 치운 곳에 눈보라가 몰린다.
+## 개통한 구역은 후임들이 치운다(한 번에 한 구역씩 돌아가며).
+func _maintain(dt: float) -> void:
+	if Game.cleared.is_empty():
+		return
+	_maintain_i = (_maintain_i + 1) % Game.cleared.size()
+	var p := grid.plot_index(str(Game.cleared[_maintain_i]))
+	if p < 0:
+		return
+	var amount := float(Game.world().maintain_m_per_min) / 60.0 * dt * Game.cleared.size()
+	grid.maintain(p, amount)
+
+
+## 폭설 경보: 눈이 많이 내리고, 추위로 몸이 굳고(제설차 안은 빼고), 아직 개통 안 한 구역에 눈보라가 몰린다.
 func _update_storm(delta: float, sf: Dictionary) -> void:
 	var st: Dictionary = Game.balance.storm
 	if _storm_left > 0.0:
@@ -281,12 +363,14 @@ func _update_storm(delta: float, sf: Dictionary) -> void:
 				if _debug_log:
 					print("SHIVER")
 		_drift_t -= delta
-		if _drift_t <= 0.0:
+		if _drift_t <= 0.0 and not _working.is_empty():
 			_drift_t = float(st.drift_every_s)
-			var x := _rng.randf_range(grid.road_x_min, grid.road_x_max)
-			var z := _rng.randf_range(grid.road_z_min, grid.road_z_max)
+			var p: int = _working[_rng.randi_range(0, _working.size() - 1)]
+			var r: Array = grid.plots[p].rect
+			var sq := grid.square
+			var x := _rng.randf_range(float(r[0]) * sq, (float(r[1]) + 1.0) * sq)
+			var z := _rng.randf_range(float(r[2]) * sq, (float(r[3]) + 1.0) * sq)
 			grid.drift(x, z, float(sf.drift_radius), float(sf.drift_depth))
-			field.mark_dirty()
 			_gust_fx.global_position = Vector3(x, 0.8, z)
 			_gust_fx.emission_sphere_radius = float(sf.drift_radius) * 0.8
 			_gust_fx.restart()
@@ -306,7 +390,7 @@ func _update_storm(delta: float, sf: Dictionary) -> void:
 			Game.say("storm")
 
 
-## 보급관은 가까이 온 플레이어 쪽으로 몸을 돌린다.
+## 판매 NPC는 가까이 온 플레이어 쪽으로 몸을 돌린다.
 func _face_player() -> void:
 	for n in _npcs:
 		var node: Node3D = n.node
@@ -319,110 +403,14 @@ func _face_player() -> void:
 
 func _cheapest_price() -> int:
 	var best := 1 << 30
-	for u in Game.visible_upgrades():
+	for u in Game.items_for("supply"):
 		var p := Game.price(u.id)
-		if p >= 0:
+		if p >= 0 and Game.requirement_ok(u.id):
 			best = mini(best, p)
 	return best
 
 
-func _on_zone_cleared(_bonus: int) -> void:
-	sfx.play("fanfare", 0.0)
-	_save()
-	if bool(Game.zone().get("final", false)):
-		Game.finished = true
-		_save()
-		get_tree().create_timer(4.0).timeout.connect(_show_ending)
-
-
-# ---------- 개발용 단축키 ----------
-
-func _unhandled_input(event: InputEvent) -> void:
-	if not _dev or not (event is InputEventKey) or not event.pressed or event.echo:
-		return
-	var k: Key = event.physical_keycode
-	if not k in [KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7]:
-		return
-	# 다음 구역(4)은 장면을 다시 불러오므로 먼저 처리 끝 표시
-	get_viewport().set_input_as_handled()
-	match k:
-		KEY_1:
-			_dev_coins(1000)
-		KEY_2:
-			_dev_coins(10000)
-		KEY_3:
-			_dev_clear()
-		KEY_4:
-			_dev_next_zone()
-		KEY_5:
-			_dev_next_tool()
-		KEY_6:
-			_dev_storm()
-		KEY_7:
-			_show_ending()
-		KEY_0:
-			hud.toggle_dev_help()
-
-
-func _dev_say(text: String) -> void:
-	Game.radio.emit("[개발] " + text)
-	if _debug_log:
-		print("DEV " + text)
-
-
-func _dev_coins(n: int) -> void:
-	Game.coins += n
-	Game.coins_changed.emit(int(Game.coins))
-	_dev_say("코인 +%d" % n)
-
-
-## 도로 눈을 모두 없애고 개통(보너스 · 진급 포함).
-func _dev_clear() -> void:
-	for i in range(grid.depths.size()):
-		if grid.dump_mask[i] == 0:
-			grid.depths[i] = 0.0
-	field.mark_dirty()
-	Game.progress_changed.emit(grid.clear_ratio())
-	if Game.is_cleared():
-		_dev_say("도로 눈을 모두 치움(이미 개통)")
-	else:
-		Game.clear_zone()
-		_dev_say("%s 개통" % str(Game.zone().name))
-
-
-func _dev_next_zone() -> void:
-	if not Game.has_next_zone():
-		_dev_say("마지막 구역이다. 7로 전역 화면")
-		return
-	if not Game.is_cleared():
-		_dev_clear()
-	_dev_say("다음 구역으로: " + Game.next_zone_name())
-	_go_next_zone()
-
-
-## 다음 단계 도구를 공짜로(구역 제한 없이).
-func _dev_next_tool() -> void:
-	var order: Array = Game.TOOL_ORDER
-	var idx := order.find(Game.tool_id())
-	if idx < 0 or idx + 1 >= order.size():
-		_dev_say("이미 마지막 도구")
-		return
-	var next: String = order[idx + 1]
-	Game.levels[next] = 1
-	Game.carried_l = 0.0
-	Game.upgrades_changed.emit()
-	Game.carried_changed.emit(Game.carried_l, Game.capacity_l())
-	_dev_say("도구: " + str(Game.balance.tools[next].name))
-
-
-func _dev_storm() -> void:
-	if _storm_left > 0.0:
-		_storm_left = 0.01
-		_dev_say("폭설 끝")
-	else:
-		_storm_t = 0.0
-		_dev_say("폭설 시작")
-
+# ---------- 창(메뉴 · 상점 · 엔딩) ----------
 
 func _show_ending() -> void:
 	if hud.menu_visible:
@@ -438,23 +426,20 @@ func _show_ending() -> void:
 	})
 
 
-func _go_next_zone() -> void:
-	if not Game.advance_zone():
+func _open_shop(npc_id: String) -> void:
+	if hud.menu_visible:
 		return
-	sfx.stop_loops()
-	Game.save_game(PackedFloat32Array(), {})
-	get_tree().paused = false
-	get_tree().reload_current_scene()
-
-
-func _open_shop() -> void:
-	if hud.menu_visible or _npcs.is_empty():
+	var npc := {}
+	for n in _npcs:
+		if n.id == npc_id:
+			npc = n
+	if npc.is_empty():
 		return
 	_was_captured = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	get_tree().paused = true
 	sfx.stop_loops()
-	hud.show_shop(str(_npcs[0].name))
+	hud.show_shop(npc)
 	sfx.play("buy", 0.0, -8.0)
 
 
@@ -481,9 +466,7 @@ func _resume() -> void:
 	get_tree().paused = false
 	# 웹에서 Esc로 계속하면 브라우저가 마우스 잠금을 막는다 → 첫 클릭에 다시 잡는다(Player)
 	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
-	var z := Game.zone()
-	if z.has("radio_arrive"):
-		Game.say_text_once("arrive_" + str(z.id), str(z.radio_arrive))
+	Game.say_once("start", "start")
 
 
 func _reset() -> void:
@@ -519,34 +502,194 @@ func _pop_coins(amount: int, pos: Vector3) -> void:
 	t.tween_callback(l.queue_free)
 
 
-# ---------- 개발용 자동 데모(브라우저 확인) ----------
+# ---------- 개발용 단축키 ----------
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not _dev or not (event is InputEventKey) or not event.pressed or event.echo:
+		return
+	var k: Key = event.physical_keycode
+	if not k in [KEY_0, KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8]:
+		return
+	get_viewport().set_input_as_handled()
+	match k:
+		KEY_1:
+			_dev_coins(1000)
+		KEY_2:
+			_dev_coins(10000)
+		KEY_3:
+			_dev_clear_here()
+		KEY_4:
+			_dev_open_adjacent()
+		KEY_5:
+			_dev_next_tool()
+		KEY_6:
+			_dev_storm()
+		KEY_7:
+			_show_ending()
+		KEY_8:
+			_dev_open_all()
+		KEY_0:
+			hud.toggle_dev_help()
+
+
+func _dev_say(text: String) -> void:
+	Game.radio.emit("[개발] " + text)
+	if _debug_log:
+		print("DEV " + text)
+
+
+func _dev_coins(n: int) -> void:
+	Game.coins += n
+	Game.coins_changed.emit(int(Game.coins))
+	_dev_say("코인 +%d" % n)
+
+
+## 서 있는 구역의 눈을 모두 없애고 개통(보너스 · 진급 포함).
+func _dev_clear_here() -> void:
+	var p := current_plot()
+	if p < 0 or not grid.is_open(p):
+		_dev_say("열린 구역 안에 서서 누르기")
+		return
+	for i in grid.plot_vertices(p):
+		if grid.mask[i] == SnowGrid.MASK_ROAD:
+			grid.depths[i] = 0.0
+	grid.mark_plot_dirty(p)
+	_check_plots()
+	_dev_say("%s 개통" % str(grid.plots[p].name))
+
+
+func _dev_open_adjacent() -> void:
+	var ids := []
+	for s in frontier.signs:
+		ids.append(str(s.id))
+	for id in ids:
+		Game.open_plot(id, true)
+		grid.set_open(grid.plot_index(id), true)
+	frontier.refresh()
+	_rebuild_working()
+	_dev_say("붙은 구역 %d개 열기" % ids.size())
+
+
+func _dev_open_all() -> void:
+	for p in range(grid.plots.size()):
+		var id := str(grid.plots[p].id)
+		if not Game.is_open(id):
+			Game.open_plot(id, true)
+			grid.set_open(p, true)
+	frontier.refresh()
+	_rebuild_working()
+	_dev_say("지도 전부 열기")
+
+
+## 아직 없는 다음 도구를 공짜로.
+func _dev_next_tool() -> void:
+	for t in Game.TOOL_ORDER:
+		if not Game.has_tool(t):
+			Game.levels[t] = 1
+			Game.upgrades_changed.emit()
+			Game.set_tool(t)
+			_dev_say("도구: " + str(Game.balance.tools[t].name))
+			return
+	_dev_say("도구를 다 가졌다")
+
+
+func _dev_storm() -> void:
+	if _storm_left > 0.0:
+		_storm_left = 0.01
+		_dev_say("폭설 끝")
+	else:
+		_storm_t = 0.0
+		_dev_say("폭설 시작")
+
+
+# ---------- 개발용 주소 옵션(브라우저 확인) ----------
+
+## ?demo=carry|push|blow|plow|melt: 그 도구를 쥐고 그 구역을 열어 둔 새 게임. ?openall: 지도 전부 열기.
+func _apply_debug_setup() -> void:
+	var m := RegEx.create_from_string("demo=([a-z]+)").search(_query)
+	if m != null and DEMOS.has(m.get_string(1)):
+		var d: Dictionary = DEMOS[m.get_string(1)]
+		Game.reset_game()
+		for id in d.open:
+			Game.opened.append(id)
+		var tool: String = d.tool
+		var upto: int = Game.TOOL_ORDER.find(tool)
+		for k in range(1, upto + 1):
+			Game.levels[Game.TOOL_ORDER[k]] = 1
+		Game.current_tool = tool
+		Game.coins = 300.0
+		Game.flags["shop_hint"] = true
+	elif _query.contains("openall") or _query.contains("overview"):
+		Game.reset_game()
+		for p in Game.plot_defs():
+			if not Game.is_open(str(p.id)):
+				Game.opened.append(str(p.id))
+	elif _query.contains("expand") or _query.contains("shop") or _query.contains("talk") or _query.contains("fresh"):
+		Game.reset_game()
+
+
+func _start_debug() -> void:
+	var q := _query
+	if q.contains("storm"):
+		_storm_t = 1.0
+	if q.contains("autostart") or q.contains("demo") or q.contains("storm") or q.contains("talk") \
+			or q.contains("expand") or q.contains("openall") or q.contains("overview"):
+		_resume()
+	if q.contains("talk"):
+		var base: Vector3 = _npcs[0].base
+		player.load_state({"x": base.x, "y": 0.05, "z": base.z + 2.2, "yaw": 0.0, "pitch": -0.05})
+		get_tree().create_timer(1.5).timeout.connect(func() -> void: print("TALK_READY " + player.hint))
+	if q.contains("expand"):
+		Game.coins = 2000.0
+		Game.coins_changed.emit(int(Game.coins))
+		player.load_state({"x": -5.5, "y": 0.05, "z": -20.0, "yaw": PI / 2.0, "pitch": 0.0})
+		get_tree().create_timer(1.5).timeout.connect(func() -> void:
+			print("EXPAND_HINT " + player.hint)
+			player.primary(false))
+	if q.contains("shop"):
+		Game.coins = 2600.0
+		Game.coins_changed.emit(int(Game.coins))
+		_resume()
+		_open_shop("supply")
+	if q.contains("ending"):
+		get_tree().create_timer(0.5).timeout.connect(_show_ending)
+	if q.contains("overview"):
+		# 지도 전체를 위에서 비스듬히 내려다보기(브라우저 확인용)
+		_resume()
+		hud.visible = false
+		var cam := Camera3D.new()
+		cam.far = 2000.0
+		add_child(cam)
+		cam.global_position = Vector3(14.0, 115.0, 105.0)
+		cam.look_at(Vector3(14.0, 0.0, 0.0))
+		cam.current = true
+		get_tree().create_timer(2.5).timeout.connect(func() -> void: print("OVERVIEW_READY"))
+	var m := RegEx.create_from_string("demo=([a-z]+)").search(q)
+	if m != null and DEMOS.has(m.get_string(1)):
+		_run_demo(m.get_string(1))
+
 
 func _wait(s: float) -> void:
 	await get_tree().create_timer(s).timeout
 
 
-func _run_demo() -> void:
+func _run_demo(kind: String) -> void:
 	await _wait(1.0)
-	var mode := player.mode
-	var r0 := grid.road_liters()
+	var total0 := 0.0
+	for p in _working:
+		total0 += grid.plot_liters(p)
 	var c0 := Game.coins
-	var sides: Array = Game.zone().get("dump_sides", [])
-	var x_dump := sides.has("x+")
-	match mode:
+	match kind:
 		"carry":
 			for cycle in range(4):
-				var sx := grid.road_x_max - 4.0 - cycle * 1.2 if x_dump else (grid.road_x_min + 4.0 + cycle * 1.2)
-				var sz := (grid.road_z_min + grid.road_z_max) * 0.5 - 0.5 + (cycle * 0.8 if x_dump else 0.0)
-				player.load_state({"x": sx, "y": 0.05, "z": sz, "yaw": PI, "pitch": -1.0})
+				var sx := -3.0 + cycle * 0.8
+				player.load_state({"x": sx, "y": 0.05, "z": -21.0, "yaw": PI, "pitch": -1.0})
 				await _wait(0.2)
 				for _k in range(4):
 					player._cool = 0.0
 					player.primary(false)
 					await _wait(0.25)
-				if x_dump:
-					player.load_state({"x": grid.road_x_max - 0.6, "y": 0.05, "z": sz, "yaw": -PI / 2.0, "pitch": -0.6})
-				else:
-					player.load_state({"x": sx, "y": 0.05, "z": grid.road_z_max - 0.6, "yaw": PI, "pitch": -0.6})
+				player.load_state({"x": -7.4, "y": 0.05, "z": -17.2 - cycle * 0.4, "yaw": PI / 2.0, "pitch": -0.6})
 				await _wait(0.3)
 				player._cool = 0.0
 				player.primary(false)
@@ -554,22 +697,24 @@ func _run_demo() -> void:
 		"push":
 			player.debug_hold = true
 			for lane in range(4):
-				var lx := grid.road_x_min + 6.0 + lane * 1.0
-				player.load_state({"x": lx, "y": 0.05, "z": grid.road_z_min + 0.4, "yaw": PI, "pitch": -0.5})
+				player.load_state({"x": 27.0 + lane * 1.0, "y": 0.05, "z": 0.4, "yaw": PI, "pitch": -0.5})
 				player.debug_move = Vector2(0, -1)
-				await _wait(2.4)
+				var t := 0.0
+				while player.position.z < 7.5 and t < 10.0:
+					await _wait(0.1)
+					t += 0.1
+				await _wait(0.4)
 				player.debug_move = Vector2.ZERO
 				await _wait(0.2)
 			player.debug_hold = false
 		"blow":
-			var bx := grid.road_x_min + 10.0
-			player.load_state({"x": bx, "y": 0.05, "z": grid.road_z_max - 4.0, "yaw": PI, "pitch": -0.2})
+			player.load_state({"x": -83.0, "y": 0.05, "z": 0.0, "yaw": PI / 2.0, "pitch": -0.2})
 			player.debug_hold = true
 			await _wait(4.0)
 			player.debug_hold = false
 			await _wait(0.3)
 		"plow":
-			player.load_state({"x": grid.road_x_max - 6.0, "y": 0.05, "z": grid.road_z_max - 2.0, "yaw": PI / 2.0, "pitch": -0.15})
+			player.load_state({"x": 116.0, "y": 0.05, "z": 14.0, "yaw": PI / 2.0, "pitch": -0.15})
 			player.debug_hold = true
 			player.debug_throttle = 1.0
 			await _wait(7.0)
@@ -578,10 +723,13 @@ func _run_demo() -> void:
 			player.debug_throttle = 0.0
 			player.debug_hold = false
 		"melt":
-			player.load_state({"x": 0.0, "y": 0.05, "z": grid.road_z_min + 3.0, "yaw": PI, "pitch": -0.3})
+			player.load_state({"x": -12.0, "y": 0.05, "z": 25.0, "yaw": PI, "pitch": -0.3})
 			player.debug_hold = true
 			await _wait(4.0)
 			player.debug_hold = false
 			await _wait(0.6)
 	await _wait(0.6)
-	print("DEMO_DONE mode=%s cleared_L=%d coins=+%d progress=%d%%" % [mode, int(r0 - grid.road_liters()), int(Game.coins - c0), int(grid.clear_ratio() * 100.0)])
+	var total1 := 0.0
+	for p in _working:
+		total1 += grid.plot_liters(p)
+	print("DEMO_DONE mode=%s cleared_L=%d coins=+%d" % [player.mode, int(total0 - total1), int(Game.coins - c0)])
